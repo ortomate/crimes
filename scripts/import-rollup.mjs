@@ -5,8 +5,11 @@
 // deliberately never committed anywhere, which means the calibration
 // signal in it never reaches the repo where detectors are changed. This
 // script is that return path: it writes what is *new* since the last
-// import into `docs/dogfooding/<date>-rollup-import.md` and leaves the
-// file uncommitted for a human to triage.
+// import into `~/.crimes/rollup-imports/<date>.md` for a human to triage.
+//
+// That file stays outside the repo. It quotes other repositories' names,
+// paths and notes verbatim, and this repo is public: what lands in
+// `docs/dogfooding/` is a triage written from it with those removed.
 //
 // It does not judge. Every entry is a verdict someone else's session
 // recorded, usually with a reason attached, and the reason is the
@@ -61,6 +64,25 @@ if (fresh.length === 0) {
   process.exit(0);
 }
 
+// A re-pin or a reconfirmed suppression appends a fresh entry for a
+// fingerprint the rollup already holds. Mark it, so a batch of repeats
+// is not read as a batch of new complaints. Fingerprints gained a claim
+// suffix after 0.26.0 (`direct_date` → `direct_date/clock_read`), so the
+// claim is stripped before comparing.
+const repeatKey = (e) => {
+  const [type = "", ...rest] = (e.fingerprint ?? "").split("::");
+  return [e.repo, type.split("/")[0], ...rest].join("\0");
+};
+const seenBefore = new Set(
+  entries
+    .filter(
+      (e) => state.imported_through !== null && e.timestamp <= state.imported_through,
+    )
+    .map(repeatKey),
+);
+const isRepeat = (e) => seenBefore.has(repeatKey(e));
+const repeats = fresh.filter(isRepeat).length;
+
 const byKey = (rows, pick) => {
   const map = new Map();
   for (const row of rows) {
@@ -88,6 +110,9 @@ const lines = [];
 lines.push(`# Rollup import: ${date}`);
 lines.push("");
 lines.push(`**Entries:** ${fresh.length} new of ${entries.length} in the rollup`);
+lines.push(
+  `**Repeats:** ${repeats} restate a fingerprint an earlier import already held`,
+);
 lines.push(`**Recorded by:** ${repos.map(([r, c]) => `${r} (${c})`).join(", ")}`);
 lines.push(
   `**Produced by crimes:** ${versions.map(([v, c]) => `${v} (${c})`).join(", ")}`,
@@ -120,7 +145,8 @@ for (const [detector] of detectors) {
   lines.push("");
   for (const entry of fresh.filter((e) => e.finding_type === detector)) {
     const repo = shortRepo(entry.repo ?? "unknown");
-    lines.push(`- **${entry.verdict}** · ${repo} · \`${entry.fingerprint}\``);
+    const repeat = isRepeat(entry) ? " · repeat" : "";
+    lines.push(`- **${entry.verdict}** · ${repo} · \`${entry.fingerprint}\`${repeat}`);
     if (entry.note) lines.push(`  - ${entry.note}`);
     if (entry.resurfaced_from)
       lines.push(`  - resurfaced from a pin on ${entry.resurfaced_from}`);
@@ -128,9 +154,10 @@ for (const [detector] of detectors) {
   lines.push("");
 }
 
-const outPath = resolve(root, `docs/dogfooding/${date}-rollup-import.md`);
+const outFile = `.crimes/rollup-imports/${date}.md`;
+const outPath = resolve(home, outFile);
 const summary =
-  `${fresh.length} new entries from ${repos.length} repos, ` +
+  `${fresh.length} new entries (${repeats} repeats) from ${repos.length} repos, ` +
   `${detectors.length} detectors, produced by crimes ${versions.map(([v]) => v).join("/")}`;
 
 if (checkOnly) {
@@ -143,7 +170,7 @@ await writeFile(outPath, lines.join("\n") + "\n");
 state.imported_through = fresh.at(-1).timestamp;
 state.imports = [
   ...(state.imports ?? []),
-  { date, file: `docs/dogfooding/${date}-rollup-import.md`, entries: fresh.length },
+  { date, file: `~/${outFile}`, entries: fresh.length },
 ];
 await mkdir(dirname(statePath), { recursive: true });
 await writeFile(statePath, JSON.stringify(state, null, 2) + "\n");

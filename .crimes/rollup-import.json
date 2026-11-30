@@ -1,10 +1,15 @@
 {
-  "imported_through": "2026-08-21T21:25:01.468Z",
+  "imported_through": "2026-11-12T01:25:34.844Z",
   "imports": [
     {
       "date": "2026-09-22",
       "file": "docs/dogfooding/2026-09-22-rollup-import.md",
       "entries": 54
+    },
+    {
+      "date": "2026-12-01",
+      "file": "~/.crimes/rollup-imports/2026-12-01.md",
+      "entries": 21
     }
   ]
 }
