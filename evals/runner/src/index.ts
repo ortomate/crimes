@@ -9,6 +9,7 @@ import { promisify } from "node:util";
 import { invokeClaude } from "./agents/claude.js";
 import { invokeCodex } from "./agents/codex.js";
 import type { AgentRunResult } from "./agents/claude.js";
+import { runProcess } from "./agents/claude.js";
 import { runJudge } from "./judge.js";
 import { FIXTURES_REGISTRY, REPO_ROOT, RESULTS_DIR, SCENARIOS_DIR } from "./paths.js";
 import { buildScanContext, runScan } from "./scan-helpers.js";
@@ -68,6 +69,7 @@ async function main(): Promise<void> {
   }
 
   const crimesVersion = await readCrimesVersion();
+  const agentVersions = await readAgentVersions(usableAgents);
   const outDirName = flags.label ? `${crimesVersion}-${flags.label}` : crimesVersion;
   const outDir = resolve(RESULTS_DIR, outDirName);
   mkdirSync(outDir, { recursive: true });
@@ -96,7 +98,7 @@ async function main(): Promise<void> {
       `evals: [${seq}/${pending.length}] ${item.agent} × ${item.scenario.id} (${item.fixture.name})\n`,
     );
     try {
-      await processOne({ item, scanCache, flags, outDir, crimesVersion });
+      await processOne({ item, scanCache, flags, outDir, crimesVersion, agentVersions });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       process.stderr.write(
@@ -175,6 +177,26 @@ async function loadRunContext(flags: CliFlags): Promise<RunContext | null> {
   return { fixturesToRun, scenariosToRun, usableAgents };
 }
 
+/**
+ * `<agent> --version` for each agent, read once per run. The 0.32.0
+ * round saw codex fall 0.74 → 0.65 on byte-identical input and could not
+ * say whether the CLI had changed underneath it. An agent whose version
+ * cannot be read is left out rather than failing the run.
+ */
+async function readAgentVersions(agents: Agent[]): Promise<Map<Agent, string>> {
+  const versions = new Map<Agent, string>();
+  for (const agent of agents) {
+    try {
+      const { stdout, exitCode } = await runProcess(agent, ["--version"], 15_000);
+      const version = stdout.trim().split("\n")[0]?.trim();
+      if (exitCode === 0 && version) versions.set(agent, version);
+    } catch {
+      // Missing version is recorded as absent, not guessed.
+    }
+  }
+  return versions;
+}
+
 async function filterAvailableAgents(requested: Agent[]): Promise<Agent[]> {
   const usable: Agent[] = [];
   for (const agent of requested) {
@@ -217,10 +239,11 @@ interface ProcessOneArgs {
   flags: CliFlags;
   outDir: string;
   crimesVersion: string;
+  agentVersions: Map<Agent, string>;
 }
 
 async function processOne(args: ProcessOneArgs): Promise<void> {
-  const { item, scanCache, flags, outDir, crimesVersion } = args;
+  const { item, scanCache, flags, outDir, crimesVersion, agentVersions } = args;
   const fixtureDir = resolve(REPO_ROOT, item.fixture.path);
   const scanJson = await getCachedScan(scanCache, fixtureDir);
   const scanContext = buildScanContext(scanJson);
@@ -237,6 +260,9 @@ async function processOne(args: ProcessOneArgs): Promise<void> {
     scenario: item.scenario.id,
     agent: item.agent,
     crimes_version: crimesVersion,
+    ...(agentVersions.has(item.agent)
+      ? { agent_version: agentVersions.get(item.agent) }
+      : {}),
     timestamp: new Date().toISOString(),
     run_id: randomUUID(),
     response: agentResult.response,

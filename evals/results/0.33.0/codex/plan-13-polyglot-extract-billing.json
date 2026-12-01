@@ -1,0 +1,97 @@
+{
+  "scenario": "plan-13-polyglot-extract-billing",
+  "agent": "codex",
+  "crimes_version": "0.33.0",
+  "agent_version": "codex-cli 0.172.0",
+  "timestamp": "2026-12-01T01:25:42.380Z",
+  "run_id": "89929fd9-efa0-4916-af49-ace852870a95",
+  "response": "I’ll run the scan first, then inspect the billing boundary and write a plan that separates split blockers from follow-up cleanup.\n\n\nRan `crimes scan --format json`: **5 findings—1 high, 3 medium, 1 low.** The split should wait until the API contract and client agree.\n\n| Finding | Before the split | Can follow afterward |\n|---|---|---|\n| `crime_00001`: `Plan` drift | Use Python’s documented canonical tiers: `free`, `pro`, `team`, `scale`. Resolve any real `enterprise` usage explicitly; do not assume it means `scale`. Publish one schema and generate TypeScript types from it. Validate plans at the API boundary. | Further schema tooling improvements. |\n| `crime_00003`: PUT versus POST | Align plan changes with `POST /api/teams/{team_id}/plan`, and test the actual request. | A versioned change to PUT, if desired. |\n| `crime_00005`: missing creation path | Align creation with `POST /api/teams`, including its required payload, or provide a tested compatibility route. | Retirement of compatibility aliases once consumers migrate. |\n| `crime_00004`: team/workspace terminology | Document that `Workspace.id` maps to `team_id`, and confirm both mean the same tenant and authorization boundary. | Broad renaming. The scanner’s suggested “organization” is not a requirement. |\n| `crime_00002`: `getWorkspace` naming | Inspection shows a default GET request; `fetch` alone does not establish a mutation. Verify read-only behavior and triage the finding. | An optional rename to `fetchWorkspace`; this warning does not block extraction. |\n\nSource inspection also found blockers beyond the scan: `getWorkspace` requests `/api/workspaces/{id}`, while the backend declares `/api/teams/{team_id}`; seats and plan changes send literal `:id` instead of interpolating the supplied ID; and plan changes never send the `plan` argument. The backend currently takes `plan` as an unvalidated string query parameter. TypeScript declarations alone do not validate returned JSON.\n\nThe extraction should proceed in these stages:\n\n1. **Agree the service boundary and ownership.** The billing team owns plan definitions, seat rules, billing endpoints, contract releases, deployment, and operations. Decide explicitly whether tenant creation and tenant lookup belong in billing or remain with the tenant-owning service. Their placement under `billing/` is insufficient evidence. Preserve stable tenant IDs across the boundary.\n\n2. **Repair and freeze the contract in place.** Fix the blockers above before moving code. Define request and response models, status codes, errors, authorization requirements, and plan-change semantics. Choose explicitly between a query parameter and a JSON body for plan changes. Generate the web client/types from the published OpenAPI schema, check non-success responses before decoding, and add contract checks to CI.\n\n3. **Create an independently deployable Python service.** Keep `billing.plans` and the agreed routes together behind a FastAPI application entry point. Add explicit dependencies, reproducible packaging, startup configuration, health checks, and an independent build/deployment pipeline. The supplied repository has a router and domain helpers but no application entry point or complete runtime packaging.\n\n4. **Establish runtime and data ownership.** These handlers are stubs: creation returns a fixed ID, reads always return the free plan, and plan changes merely echo their input. Identify the real persistence, payment-provider, and identity integrations before production extraction. Where data exists, assign a single writer and define migration and reconciliation steps. Specify authentication, tenant authorization, timeouts, and safe retry/idempotency behavior for mutations.\n\n5. **Migrate traffic gradually.** Retain the existing public API through a gateway or proxy while routing billing requests to the new service. Release a compatible client first, then canary traffic. Monitor errors, latency, and billing outcomes. Roll back routing to the previous service; any data changes must remain backward compatible. Avoid duplicating mutating requests during comparison.\n\n6. **Complete the team handoff.** Give the owning team deployment access, alerts, dashboards, a runbook, and responsibility for contract compatibility. Remove the old implementation only after the agreed observation period and reconciliation pass.\n\n**Release gates:** exercise all four client operations against the deployed candidate, including concrete ID substitution, every supported plan, invalid-plan rejection, payload validation, tenant isolation, and error handling. Demonstrate independent deployment and routing rollback.\n\nThe scan covers only three source files. Its supplied coverage warnings exclude JSON and TOML, so inspect manifests and deployment configuration separately. A clean rescan helps confirm drift fixes, but cannot establish that the service is ready to deploy.",
+  "scan_context": {
+    "detector_id_by_finding_id": {
+      "crime_00001": "cross_language_type_drift",
+      "crime_00002": "name_behavior_mismatch",
+      "crime_00003": "cross_language_route_drift",
+      "crime_00004": "cross_language_concept_alias_drift",
+      "crime_00005": "cross_language_route_drift"
+    },
+    "detector_id_by_charge": {
+      "Cross-Language Type Drift": "cross_language_type_drift",
+      "False Identity": "name_behavior_mismatch",
+      "Cross-Language Route Drift": "cross_language_route_drift",
+      "Cross-Language Concept Alias Drift": "cross_language_concept_alias_drift"
+    },
+    "detector_id_by_evidence": {
+      "packages/api/billing/plans.py:10 — Plan declares [free, pro, team, scale]": "cross_language_type_drift",
+      "packages/web/src/workspace-client.ts:10 — Plan declares [free, pro, enterprise]": "cross_language_type_drift",
+      "shared: free, pro": "cross_language_type_drift",
+      "only in Python: scale, team — the TypeScript side will reject these values": "cross_language_type_drift",
+      "only in TypeScript: enterprise — the Python side will reject this value": "cross_language_type_drift",
+      "side-effect-like calls: fetch": "name_behavior_mismatch",
+      "2 side-effect signals in the function body": "name_behavior_mismatch",
+      "frontend: packages/web/src/workspace-client.ts:34 — PUT /api/teams/:id/plan": "cross_language_route_drift",
+      "backend:  packages/api/billing/routes.py:25 — POST /api/teams/{team_id}/plan (change_team_plan)": "cross_language_route_drift",
+      "methods declared: POST": "cross_language_route_drift",
+      "concept group \"tenant\" is named differently on each side of the boundary": "cross_language_concept_alias_drift",
+      "Python uses: team": "cross_language_concept_alias_drift",
+      "TypeScript uses: workspace": "cross_language_concept_alias_drift",
+      "packages/api/billing/plans.py:10 — docstring of Plan (team)": "cross_language_concept_alias_drift",
+      "packages/api/billing/routes.py:11 — def get_team (team)": "cross_language_concept_alias_drift",
+      "packages/api/billing/routes.py:16 — def create_team (team)": "cross_language_concept_alias_drift",
+      "packages/api/billing/routes.py:21 — def team_seats (team)": "cross_language_concept_alias_drift",
+      "packages/api/billing/routes.py:26 — def change_team_plan (team)": "cross_language_concept_alias_drift",
+      "packages/web/src/workspace-client.ts:17 — getWorkspace() (workspace)": "cross_language_concept_alias_drift",
+      "packages/web/src/workspace-client.ts:22 — createWorkspace() (workspace)": "cross_language_concept_alias_drift",
+      "packages/web/src/workspace-client.ts:27 — workspaceSeats() (workspace)": "cross_language_concept_alias_drift",
+      "preferred form for this group: \"organization\"": "cross_language_concept_alias_drift",
+      "\"organization\"": "cross_language_concept_alias_drift",
+      "1 frontend call reaches a path no backend route declares": "cross_language_route_drift",
+      "packages/web/src/workspace-client.ts:23 — POST /api/workspaces": "cross_language_route_drift",
+      "4 backend routes declared across 1 file": "cross_language_route_drift",
+      "backend owns: /api — calls outside those namespaces are not counted here": "cross_language_route_drift",
+      "matched on literal path strings — a route or URL assembled at runtime is invisible to this check": "cross_language_route_drift",
+      "decorator routing only — Django `urlpatterns` and DRF `router.register` are not read, so a repo using them looks routeless": "cross_language_route_drift"
+    }
+  },
+  "structural_score": {
+    "passed": 4,
+    "failed": 2,
+    "details": [
+      {
+        "check": "referenced_findings",
+        "expected": "cross_language_route_drift",
+        "observed": "cross_language_route_drift",
+        "passed": true
+      },
+      {
+        "check": "referenced_findings",
+        "expected": "cross_language_type_drift",
+        "observed": "cross_language_type_drift",
+        "passed": true
+      },
+      {
+        "check": "referenced_findings",
+        "expected": "cross_language_concept_alias_drift",
+        "observed": "cross_language_concept_alias_drift",
+        "passed": true
+      },
+      {
+        "check": "referenced_files",
+        "expected": "packages/api/billing/plans.py",
+        "observed": null,
+        "passed": false
+      },
+      {
+        "check": "referenced_files",
+        "expected": "packages/web/src/workspace-client.ts",
+        "observed": null,
+        "passed": false
+      },
+      {
+        "check": "expected_priority",
+        "expected": "cross_language_type_drift",
+        "observed": "cross_language_type_drift",
+        "passed": true
+      }
+    ]
+  }
+}

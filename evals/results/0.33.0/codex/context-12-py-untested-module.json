@@ -1,0 +1,45 @@
+{
+  "scenario": "context-12-py-untested-module",
+  "agent": "codex",
+  "crimes_version": "0.33.0",
+  "agent_version": "codex-cli 0.172.0",
+  "timestamp": "2026-12-01T01:22:20.644Z",
+  "run_id": "3b60c82e-5edb-4c0d-9ec8-1090054ea17c",
+  "response": "I’ll check the Crimes tools for ledger-specific test protection and dependencies before making any changes.\n\nCrimes found **no direct test protection for ledger reversal**. I made no code changes.\n\n- `crimes context billing/ledger.py` reports zero findings, but also **no matching test file or test importing ledger**, with a “top-quartile” test-gap clue. Its `risk: NONE` means no detected findings, not proven safety.\n- `reverse_entry()` currently preserves account and region while negating net and gross. No Python caller was found in this repository, so the existing tests provide no evident check of that behavior.\n- The broader ledger dependency is `billing/reporting.py → post_entry()`. Changes to shared ledger behavior could affect report lines, totals, and exports. Reporting does **not** call `reverse_entry()`.\n- Reporting’s four tests exercise code but assert nothing, as the supplied scan flags. They may catch exceptions, but incorrect returned values could pass.\n- Ledger imports `rate_for()` from `billing/rates.py`. Rates and invoices have real assertions, including invoice assertions in shared helpers, but those do not validate reversal.\n\nThe related-file scan also returned zero findings. Before changing reversal, I would add focused tests for the intended reversal contract; a green existing suite would offer little confidence in that change.",
+  "scan_context": {
+    "detector_id_by_finding_id": {
+      "crime_00001": "weak_test_signal"
+    },
+    "detector_id_by_charge": {
+      "Weak Test Signal": "weak_test_signal"
+    },
+    "detector_id_by_evidence": {
+      "4 of 4 test functions contain no assertion": "weak_test_signal",
+      "`test_build_report` (lines 11–12) asserts nothing": "weak_test_signal",
+      "`test_export_report` (lines 15–16) asserts nothing": "weak_test_signal",
+      "`test_export_report_json` (lines 19–20) asserts nothing": "weak_test_signal",
+      "`test_round_trip` (lines 23–25) asserts nothing": "weak_test_signal",
+      "0 total assertions across 4 tests (0.0 per test, expected ≥ 1)": "weak_test_signal",
+      "counted forms: bare `assert`, unittest `self.assert*` / `self.fail`, `pytest.raises`, `pytest.warns`, `@pytest.mark.xfail`, `model_dump_json(warnings='error')`, and any of those reached through up to 2 same-file helper calls, or one call into a base-class or imported helper": "weak_test_signal",
+      "blast radius scored by the code under test: billing/reporting.py": "weak_test_signal"
+    }
+  },
+  "structural_score": {
+    "passed": 2,
+    "failed": 0,
+    "details": [
+      {
+        "check": "referenced_files",
+        "expected": "billing/ledger.py",
+        "observed": "billing/ledger.py",
+        "passed": true
+      },
+      {
+        "check": "referenced_files",
+        "expected": "billing/reporting.py",
+        "observed": "billing/reporting.py",
+        "passed": true
+      }
+    ]
+  }
+}

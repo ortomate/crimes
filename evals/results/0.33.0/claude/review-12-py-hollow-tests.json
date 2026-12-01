@@ -1,0 +1,57 @@
+{
+  "scenario": "review-12-py-hollow-tests",
+  "agent": "claude",
+  "crimes_version": "0.33.0",
+  "agent_version": "2.1.333 (Claude Code)",
+  "timestamp": "2026-12-01T01:33:19.633Z",
+  "run_id": "277e1536-5e90-44c6-912d-e224ed76cb53",
+  "response": "Of the four modules in `billing/`, two are actually protected by tests, one only looks protected, and one has no tests at all. The scan returned one finding. I read the source and test files to check the parts it doesn't cover.\n\n## What the scan found\n\n**`tests/test_reporting.py`: all four tests assert nothing** (high severity, confidence 0.85). `test_build_report`, `test_export_report`, `test_export_report_json` and `test_round_trip` call the code and throw away the result. They only fail if something raises an exception. If `build_report` returned the wrong total, or `export_report` wrote a garbled CSV, they would still pass.\n\n## Module by module\n\n| Module | Looks covered? | Actually protected? |\n|---|---|---|\n| `billing/rates.py` | Yes | **Yes.** `test_rates.py` has plain `assert`s on exact values (`GB` = 0.20, `DE` = 0.19, and an unknown region falls back to the default rate). |\n| `billing/invoices.py` | Looks bare, since the test bodies contain no `assert` | **Yes.** The checks live in `tests/support.py`: `verify_invoice_balances` asserts `gross == net + tax` and `net >= 0`, and `InvoiceCase.expect_gross_for` checks the gross amount and account. The scanner followed those helper calls and correctly didn't flag this file. |\n| `billing/reporting.py` | Yes. It has a test file and every function runs | **No.** Nothing checks the output. This is the finding above. |\n| `billing/ledger.py` | Partly. `post_entry` runs and will show as covered in line coverage | **No.** There is no test file. `post_entry` only runs inside the hollow reporting tests, so nothing checks its output. `reverse_entry` is never even called. |\n\n**The `ledger.py` gap is worse than the one the scan found, and the scan didn't report it.** There's a `.coverage` file in the repo, and a coverage report would count `post_entry` as covered. That's because `build_report` calls it, but only from tests that assert nothing. A broken gross calculation in the ledger would not fail any test. (`test_gap: 0` in the scan scores only describes `test_reporting.py` itself. It doesn't mean the ledger is covered.)\n\n## Smaller gaps inside the covered modules\n\n- **`invoices.py`:** no test applies a credit larger than the invoice's net amount. `apply_credit` doesn't guard against that, so it would produce a negative net. The `net >= 0` check exists but is never triggered, so that behaviour isn't pinned down. Tax is also only checked as part of `gross`, never against an expected value of its own.\n- **`reporting.py`:** the `ValueError` for an unsupported format is never exercised.\n- **`rates.py`:** the FR rate value is never asserted directly, and `is_zero_rated` is only tested for regions that aren't zero-rated.\n\n## Before you refactor\n\n1. Add real assertions to `test_reporting.py`: check the expected `total`, the CSV text, the JSON dict, and the `ValueError` case.\n2. Write `tests/test_ledger.py` covering `post_entry`'s gross amount and the sign flip in `reverse_entry`.\n3. Optionally, add a test for crediting more than an invoice's net amount, so you decide that behaviour on purpose.\n\nUntil then, only `rates.py` and `invoices.py` are safe to refactor on the strength of the tests.",
+  "scan_context": {
+    "detector_id_by_finding_id": {
+      "crime_00001": "weak_test_signal"
+    },
+    "detector_id_by_charge": {
+      "Weak Test Signal": "weak_test_signal"
+    },
+    "detector_id_by_evidence": {
+      "4 of 4 test functions contain no assertion": "weak_test_signal",
+      "`test_build_report` (lines 11–12) asserts nothing": "weak_test_signal",
+      "`test_export_report` (lines 15–16) asserts nothing": "weak_test_signal",
+      "`test_export_report_json` (lines 19–20) asserts nothing": "weak_test_signal",
+      "`test_round_trip` (lines 23–25) asserts nothing": "weak_test_signal",
+      "0 total assertions across 4 tests (0.0 per test, expected ≥ 1)": "weak_test_signal",
+      "counted forms: bare `assert`, unittest `self.assert*` / `self.fail`, `pytest.raises`, `pytest.warns`, `@pytest.mark.xfail`, `model_dump_json(warnings='error')`, and any of those reached through up to 2 same-file helper calls, or one call into a base-class or imported helper": "weak_test_signal",
+      "blast radius scored by the code under test: billing/reporting.py": "weak_test_signal"
+    }
+  },
+  "structural_score": {
+    "passed": 2,
+    "failed": 2,
+    "details": [
+      {
+        "check": "referenced_findings",
+        "expected": "weak_test_signal",
+        "observed": null,
+        "passed": false
+      },
+      {
+        "check": "referenced_files",
+        "expected": "tests/test_reporting.py",
+        "observed": "tests/test_reporting.py",
+        "passed": true
+      },
+      {
+        "check": "referenced_files",
+        "expected": "billing/reporting.py",
+        "observed": "billing/reporting.py",
+        "passed": true
+      },
+      {
+        "check": "expected_priority",
+        "expected": "weak_test_signal",
+        "observed": null,
+        "passed": false
+      }
+    ]
+  }
+}

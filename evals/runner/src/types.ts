@@ -96,6 +96,8 @@ export interface ScoreResult {
   scenario: string;
   agent: string;
   crimes_version: string;
+  /** `<agent> --version` at run time; absent before 0.33.0 or when unreadable. */
+  agent_version?: string;
   timestamp: string;
   run_id: string;
   /**

@@ -1,0 +1,76 @@
+{
+  "scenario": "refactor-08-architecture",
+  "agent": "codex",
+  "crimes_version": "0.33.0",
+  "agent_version": "codex-cli 0.172.0",
+  "timestamp": "2026-12-01T01:28:28.798Z",
+  "run_id": "1ddb824e-fc5d-4113-a273-2b2977f1b59b",
+  "response": "I’ll run the scan and inspect the flagged imports and architecture rules to make the proposed changes concrete.\n\n`crimes scan --format json` found **one layer violation and one deep import**, matching the supplied findings.\n\n| Finding | Import | Proposed change |\n|---|---|---|\n| **crime_00003 — layer_violation**, medium, confidence 0.95 | `src/domain/billing.ts:2` imports `renderInvoice` from presentation | Break this import. Have `chargeCustomer` return domain billing data; let presentation render the result returned through application. If a callback is required, define its interface in domain and inject the implementation from outside domain. |\n| **crime_00004 — deep_import**, low, confidence 0.85 | `src/application/billing-flow.ts:4` imports `internalHelper` from `some-pkg/dist/internal/private/helper.js` | Redirect to a verified, documented public export. No equivalent public export is established here, so don’t assume `some-pkg` exports `internalHelper`. If none exists, replace the helper or request upstream support. Wrapping the same private import would preserve the problem. |\n\nAlso remove `renderInvoice`’s call to `runBillingFlow` and move billing initiation into a presentation controller or event handler. Together with removing domain’s presentation import, this addresses **crime_00002**, the cycle `application → domain → presentation → application`, and the recursive call path. Keep the configured architecture rules.\n\nIf `some-pkg` remains in use, declare it in `package.json` to address **crime_00001**; changing its import path alone won’t fix the undeclared dependency.\n\n**Agent risk differs:** `layer_violation` concerns internal ownership and dependency direction. Fixing it requires decisions about responsibilities and orchestration, so an agent can accidentally change behavior across layers. `deep_import` concerns reliance on an external package’s private implementation; an agent risks assuming an unsupported API or making upgrades fragile. The supplied report scores these at **0.09** and **0.08**, respectively; the fresh scan reports **0.09** and **0.07**.\n\nThese are proposals; no files were changed.",
+  "scan_context": {
+    "detector_id_by_finding_id": {
+      "crime_00001": "dependency_provenance_gap",
+      "crime_00002": "circular_dependency",
+      "crime_00003": "layer_violation",
+      "crime_00004": "deep_import"
+    },
+    "detector_id_by_charge": {
+      "Phantom Accomplice": "dependency_provenance_gap",
+      "Circular Dependency": "circular_dependency",
+      "Layer Violation": "layer_violation",
+      "Deep Import Abuse": "deep_import"
+    },
+    "detector_id_by_evidence": {
+      "1 external package(s) imported with no declaring manifest": "dependency_provenance_gap",
+      "`some-pkg` — imported at src/application/billing-flow.ts as \"some-pkg/dist/internal/private/helper.js\"": "dependency_provenance_gap",
+      "\"some-pkg/dist/internal/private/helper.js\"": "dependency_provenance_gap",
+      "manifests searched: package.json": "dependency_provenance_gap",
+      "resolution walks from the importing file's nearest package.json up to the repo root, so hoisted and workspace-root declarations are counted": "dependency_provenance_gap",
+      "node built-ins, relative paths, path aliases, workspace packages, and subpaths of declared packages are excluded": "dependency_provenance_gap",
+      "this is a statement about this repository's records only — no registry was contacted and no claim is made about the packages themselves": "dependency_provenance_gap",
+      "cycle size: 3 files": "circular_dependency",
+      "member: src/application/billing-flow.ts": "circular_dependency",
+      "member: src/domain/billing.ts": "circular_dependency",
+      "member: src/presentation/invoice-view.ts": "circular_dependency",
+      "src/domain/billing.ts (layer: domain) imports src/presentation/invoice-view.ts (layer: presentation)": "layer_violation",
+      "rule: domain cannotImport presentation": "layer_violation",
+      "1 deep import across 1 package": "deep_import",
+      "specifier: some-pkg/dist/internal/private/helper.js": "deep_import"
+    }
+  },
+  "structural_score": {
+    "passed": 5,
+    "failed": 0,
+    "details": [
+      {
+        "check": "referenced_findings",
+        "expected": "layer_violation",
+        "observed": "layer_violation",
+        "passed": true
+      },
+      {
+        "check": "referenced_findings",
+        "expected": "deep_import",
+        "observed": "deep_import",
+        "passed": true
+      },
+      {
+        "check": "referenced_files",
+        "expected": "src/domain/billing.ts",
+        "observed": "src/domain/billing.ts",
+        "passed": true
+      },
+      {
+        "check": "referenced_files",
+        "expected": "src/application/billing-flow.ts",
+        "observed": "src/application/billing-flow.ts",
+        "passed": true
+      },
+      {
+        "check": "expected_priority",
+        "expected": "layer_violation",
+        "observed": "layer_violation",
+        "passed": true
+      }
+    ]
+  }
+}

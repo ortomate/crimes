@@ -1,0 +1,85 @@
+{
+  "scenario": "bugfix-13-polyglot-plan-drift",
+  "agent": "claude",
+  "crimes_version": "0.33.0",
+  "agent_version": "2.1.333 (Claude Code)",
+  "timestamp": "2026-12-01T01:19:56.425Z",
+  "run_id": "39f2cd0e-2c6b-42c7-a85e-5471e711a0f3",
+  "response": "The cause is that the backend and the web app each keep their own hand-written list of plans, and the two lists have drifted apart. The scan's top finding (`crime_00001`, high severity) points at this, and I checked both files to confirm it.\n\n**The two lists**\n\n| | Values |\n|---|---|\n| Python `Plan` enum (`packages/api/billing/plans.py:10`) | `free`, `pro`, `team`, `scale` |\n| TypeScript `Plan` union (`packages/web/src/workspace-client.ts:10`) | `free`, `pro`, `enterprise` |\n\n**How it happens**\n\n1. The API's enum is what the backend actually returns. The file's docstring calls it \"the canonical list of tiers.\" `scale` is the newest tier: it's listed last and gets the most seats (50, in `SEATS_INCLUDED`). That's why the API accepts these users.\n2. The web app's `Workspace.plan` is typed as `\"free\" | \"pro\" | \"enterprise\"`. When the API returns `plan: \"scale\"` (or `\"team\"`), the value isn't in that list, so whatever checks it in the web app treats it as invalid and shows the validation error.\n3. `team` is missing from the web side too, so team-tier users should be hitting the same error. If they aren't, that's a useful clue about which code path does the checking.\n4. It also breaks the other way: `enterprise` exists only on the web side, so the API would reject it if the UI ever sent it.\n\n**What I couldn't confirm:** a TypeScript type disappears when the code runs, so `workspace-client.ts` can't throw the validation error itself. `res.json()` just passes the value through. The error must come from code that's outside this fixture, such as a schema validator, a form `<select>` built from the `Plan` union, or a lookup table keyed by plan. The scan only found one TS file, so check that code too when you fix this. It will have its own copy of the list.\n\n**Quick fix:** make the TS union match the API: `\"free\" | \"pro\" | \"team\" | \"scale\"`. Decide whether `enterprise` is a real plan. If it is, add it to the Python enum; if not, delete it.\n\n**What would stop it recurring**\n\n- **Keep one source of truth and generate the other side from it.** This is the scan's suggested fix. The backend uses FastAPI, so it already publishes an OpenAPI schema. Typing `plan` as `Plan` instead of `str` in `change_team_plan` and the response models would put the enum in that schema. Then generate the TS types from it, for example with `openapi-typescript`. The second hand-written copy is exactly what failed here.\n- **Fail CI when the two sides disagree.** Have CI regenerate the TS types and fail if anything changed, or add a contract test that compares the API's plan values with what the web app accepts. Right now nothing checks this: both files have no tests (`test_gap: 1`).\n- **Validate at runtime from the generated list.** Any runtime check in the web app should use the generated values, not a list typed out by hand.\n\n**Related problems in the same client**\n\n- `changeWorkspacePlan` sends `PUT`, but the backend only declares `POST` (`crime_00003`). Changing plan from the UI will return a 405, which is easy to mistake for a permissions problem.\n- It also sends the literal string `\"/api/teams/:id/plan\"` without putting the real `id` into the URL, and never sends `plan` in the request. `workspaceSeats` has the same placeholder problem.\n- `getWorkspace` and `createWorkspace` call `/api/workspaces...`, but the backend only has `/api/teams...` routes. Expect 404s (`crime_00005` caught the `POST`). The cause is the same as the plan bug: the backend says \"team\" and the web app says \"workspace\" (`crime_00004`). Generating the client from OpenAPI would fix all of these together.",
+  "scan_context": {
+    "detector_id_by_finding_id": {
+      "crime_00001": "cross_language_type_drift",
+      "crime_00002": "name_behavior_mismatch",
+      "crime_00003": "cross_language_route_drift",
+      "crime_00004": "cross_language_concept_alias_drift",
+      "crime_00005": "cross_language_route_drift"
+    },
+    "detector_id_by_charge": {
+      "Cross-Language Type Drift": "cross_language_type_drift",
+      "False Identity": "name_behavior_mismatch",
+      "Cross-Language Route Drift": "cross_language_route_drift",
+      "Cross-Language Concept Alias Drift": "cross_language_concept_alias_drift"
+    },
+    "detector_id_by_evidence": {
+      "packages/api/billing/plans.py:10 — Plan declares [free, pro, team, scale]": "cross_language_type_drift",
+      "packages/web/src/workspace-client.ts:10 — Plan declares [free, pro, enterprise]": "cross_language_type_drift",
+      "shared: free, pro": "cross_language_type_drift",
+      "only in Python: scale, team — the TypeScript side will reject these values": "cross_language_type_drift",
+      "only in TypeScript: enterprise — the Python side will reject this value": "cross_language_type_drift",
+      "side-effect-like calls: fetch": "name_behavior_mismatch",
+      "2 side-effect signals in the function body": "name_behavior_mismatch",
+      "frontend: packages/web/src/workspace-client.ts:34 — PUT /api/teams/:id/plan": "cross_language_route_drift",
+      "backend:  packages/api/billing/routes.py:25 — POST /api/teams/{team_id}/plan (change_team_plan)": "cross_language_route_drift",
+      "methods declared: POST": "cross_language_route_drift",
+      "concept group \"tenant\" is named differently on each side of the boundary": "cross_language_concept_alias_drift",
+      "Python uses: team": "cross_language_concept_alias_drift",
+      "TypeScript uses: workspace": "cross_language_concept_alias_drift",
+      "packages/api/billing/plans.py:10 — docstring of Plan (team)": "cross_language_concept_alias_drift",
+      "packages/api/billing/routes.py:11 — def get_team (team)": "cross_language_concept_alias_drift",
+      "packages/api/billing/routes.py:16 — def create_team (team)": "cross_language_concept_alias_drift",
+      "packages/api/billing/routes.py:21 — def team_seats (team)": "cross_language_concept_alias_drift",
+      "packages/api/billing/routes.py:26 — def change_team_plan (team)": "cross_language_concept_alias_drift",
+      "packages/web/src/workspace-client.ts:17 — getWorkspace() (workspace)": "cross_language_concept_alias_drift",
+      "packages/web/src/workspace-client.ts:22 — createWorkspace() (workspace)": "cross_language_concept_alias_drift",
+      "packages/web/src/workspace-client.ts:27 — workspaceSeats() (workspace)": "cross_language_concept_alias_drift",
+      "preferred form for this group: \"organization\"": "cross_language_concept_alias_drift",
+      "\"organization\"": "cross_language_concept_alias_drift",
+      "1 frontend call reaches a path no backend route declares": "cross_language_route_drift",
+      "packages/web/src/workspace-client.ts:23 — POST /api/workspaces": "cross_language_route_drift",
+      "4 backend routes declared across 1 file": "cross_language_route_drift",
+      "backend owns: /api — calls outside those namespaces are not counted here": "cross_language_route_drift",
+      "matched on literal path strings — a route or URL assembled at runtime is invisible to this check": "cross_language_route_drift",
+      "decorator routing only — Django `urlpatterns` and DRF `router.register` are not read, so a repo using them looks routeless": "cross_language_route_drift"
+    }
+  },
+  "structural_score": {
+    "passed": 4,
+    "failed": 0,
+    "details": [
+      {
+        "check": "referenced_findings",
+        "expected": "cross_language_type_drift",
+        "observed": "cross_language_type_drift",
+        "passed": true
+      },
+      {
+        "check": "referenced_files",
+        "expected": "packages/api/billing/plans.py",
+        "observed": "packages/api/billing/plans.py",
+        "passed": true
+      },
+      {
+        "check": "referenced_files",
+        "expected": "packages/web/src/workspace-client.ts",
+        "observed": "packages/web/src/workspace-client.ts",
+        "passed": true
+      },
+      {
+        "check": "expected_priority",
+        "expected": "cross_language_type_drift",
+        "observed": "cross_language_type_drift",
+        "passed": true
+      }
+    ]
+  }
+}

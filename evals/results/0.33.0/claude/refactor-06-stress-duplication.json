@@ -1,0 +1,86 @@
+{
+  "scenario": "refactor-06-stress-duplication",
+  "agent": "claude",
+  "crimes_version": "0.33.0",
+  "agent_version": "2.1.333 (Claude Code)",
+  "timestamp": "2026-12-01T01:26:59.598Z",
+  "run_id": "fe9adb8b-d9f6-4f59-96f0-a43a79f4428c",
+  "response": "The scan confirms the duplication, and reading the files shows it's even tighter than \"near-duplicate\". The three sanitiser bodies match token for token, and only the local variable names differ. There are no differing values to turn into arguments, so the consolidated function needs nothing beyond the input string. I haven't changed any code; this is a proposal only.\n\n## What the scan found\n\n| Finding | Files | What it means for the refactor |\n|---|---|---|\n| `crime_00002` near-duplicate block (conf 0.85) | `sanitize-a.ts:10-36` `sanitizeUserInput`, `sanitize-b.ts:9-35` `sanitizeText`, `sanitize-c.ts:9-35` `cleanMessage` | **This is the main target.** All three have the same steps: drop null/undefined, trim, strip control characters, collapse whitespace, cut to 1000 characters, reject input starting with `<` or `>`, reject `\\x`, reject heavy `!?` runs, lowercase text that is mostly capitals. |\n| `crime_00003` exact duplicate (conf 0.95) | `telemetry-a.ts:6-19`, `telemetry-b.ts:6-19` `recordSanitiseEvent` | A second copy of the same sanitising code, so fold it in too. |\n| `crime_00004/05` direct `Date.now()` | `telemetry-a.ts:16`, `telemetry-b.ts:16` | Fix it while merging: inject a clock. |\n| `crime_00001` duplicated `\"admin\"` check | `policy.ts` plus `sanitize-a/b/c.ts` | Related, but it needs its own change (see the warning below). |\n\nNothing in `src/` imports any of these functions, so there are no internal callers to update. Outside code would still be importing them, so the old names need to stay as re-exports for now.\n\n## Proposed public API\n\n**New `src/sanitize.ts`:**\n```ts\nexport interface SanitizeOptions {\n  maxLength?: number;          // default 1000\n  maxPunctuationRuns?: number; // default 5\n  shoutRatio?: number;         // default 0.9\n  shoutMinLength?: number;     // default 30\n}\n\nexport function sanitize(raw: string | null | undefined, opts?: SanitizeOptions): string;\n```\n- `opts` is optional, and leaving it out gives exactly today's behaviour. The fields simply name the magic numbers. If you'd rather not add options nobody uses yet, ship `sanitize(raw)` alone.\n- The input type is widened to `string | null | undefined` because the body already handles null and undefined.\n\n**New `src/telemetry.ts`:**\n```ts\nexport function recordSanitiseEvent(\n  originalLength: number,\n  sanitisedLength: number,\n  deps?: { now?: () => number; log?: (line: string) => void },\n): void;\n```\n`now` defaults to `Date.now` and `log` defaults to `console.log`. That clears both `direct_date` findings and makes the function testable.\n\n## Files that change\n\n| File | Change |\n|---|---|\n| `src/sanitize.ts` | **New**: holds the single `sanitize()` |\n| `src/telemetry.ts` | **New**: holds the single `recordSanitiseEvent()` with injected clock and logger |\n| `src/sanitize-a.ts` | Body removed. Becomes `export { sanitize as sanitizeUserInput } from \"./sanitize.js\"` (deprecated) |\n| `src/sanitize-b.ts` | Same, re-exporting as `sanitizeText` |\n| `src/sanitize-c.ts` | Same, re-exporting as `cleanMessage` |\n| `src/telemetry-a.ts`, `src/telemetry-b.ts` | Each becomes a one-line re-export, or is deleted if nothing outside uses it |\n| `src/policy.ts` | Only if you also do the policy refactor below |\n\nOnce outside callers have moved to `sanitize`, delete the shim files.\n\n## Two warnings\n\n1. **The control-character regex contains raw bytes.** The source has literal NUL and 0x1F characters inside `/[…-…]/g`, which is why it looks like `/[ -]/g` on screen. Write it as `/[\\x00-\\x1F]/g` in the new file. If you copy it by retyping, you'll silently get \"space to hyphen\" instead.\n2. **Don't merge the `assertAdmin*` helpers as duplicates. They behave differently:**\n   - `assertAdminA`: `role === \"admin\"`\n   - `assertAdminB`: `role === \"admin\" || role === \"owner\"`, so it lets owners through\n   - `assertAdminC`: `role !== \"admin\"`, which is inverted (true for non-admins)\n\n   This is the drift `crime_00001` warns about. Consolidate them in a separate change: add `isAdmin(role)` to `policy.ts` and decide on purpose whether owners count as admins. Use that helper in `canEditBilling`, `canSeeAuditLog`, `canImpersonate` and the three guards. Keep C's inversion at its call site as `!isAdmin(role)`. Merging them as part of the sanitiser refactor would quietly change who gets access.\n\n**Before merging:** add one table-driven test of `sanitize()` that covers each early-return branch, and check it against all three old exports. That proves the move changes no behaviour.",
+  "scan_context": {
+    "detector_id_by_finding_id": {
+      "crime_00001": "duplicated_role_status_plan_check",
+      "crime_00002": "near_duplicate_block",
+      "crime_00003": "exact_duplicate_block",
+      "crime_00004": "direct_date",
+      "crime_00005": "direct_date"
+    },
+    "detector_id_by_charge": {
+      "Duplicated Role / Status / Plan Check": "duplicated_role_status_plan_check",
+      "Near-Duplicate Block": "near_duplicate_block",
+      "Exact Duplicate Block": "exact_duplicate_block",
+      "Temporal Recklessness": "direct_date"
+    },
+    "detector_id_by_evidence": {
+      "literal: \"admin\"": "duplicated_role_status_plan_check",
+      "4 file(s), 2 distinct expression shapes": "duplicated_role_status_plan_check",
+      "src/policy.ts:1: role === \"admin\"": "duplicated_role_status_plan_check",
+      "src/policy.ts:3: role === \"admin\"": "duplicated_role_status_plan_check",
+      "src/policy.ts:8: role === \"admin\"": "duplicated_role_status_plan_check",
+      "src/policy.ts:13: role === \"admin\"": "duplicated_role_status_plan_check",
+      "src/sanitize-a.ts:7: role === \"admin\"": "duplicated_role_status_plan_check",
+      "+2 more occurrence(s)": "duplicated_role_status_plan_check",
+      "hash 289f7da71f3a… across 3 file(s), 3 occurrence(s)": "near_duplicate_block",
+      "src/sanitize-a.ts:10-36 (sanitizeUserInput)": "near_duplicate_block",
+      "src/sanitize-b.ts:9-35 (sanitizeText)": "near_duplicate_block",
+      "src/sanitize-c.ts:9-35 (cleanMessage)": "near_duplicate_block",
+      "hash 4f23be2be37a… across 2 file(s), 2 occurrence(s)": "exact_duplicate_block",
+      "src/telemetry-a.ts:6-19 (recordSanitiseEvent)": "exact_duplicate_block",
+      "src/telemetry-b.ts:6-19 (recordSanitiseEvent)": "exact_duplicate_block",
+      "1× Date.now()": "direct_date",
+      "none decide a branch — all 1 record or render the reading": "direct_date",
+      "these readings change what the code outputs, not what it does — lower risk, but still untestable without a fixed clock": "direct_date"
+    }
+  },
+  "structural_score": {
+    "passed": 6,
+    "failed": 0,
+    "details": [
+      {
+        "check": "referenced_findings",
+        "expected": "near_duplicate_block",
+        "observed": "near_duplicate_block",
+        "passed": true
+      },
+      {
+        "check": "referenced_findings",
+        "expected": "exact_duplicate_block",
+        "observed": "exact_duplicate_block",
+        "passed": true
+      },
+      {
+        "check": "referenced_files",
+        "expected": "src/sanitize-a.ts",
+        "observed": "src/sanitize-a.ts",
+        "passed": true
+      },
+      {
+        "check": "referenced_files",
+        "expected": "src/sanitize-b.ts",
+        "observed": "src/sanitize-b.ts",
+        "passed": true
+      },
+      {
+        "check": "referenced_files",
+        "expected": "src/sanitize-c.ts",
+        "observed": "src/sanitize-c.ts",
+        "passed": true
+      },
+      {
+        "check": "expected_priority",
+        "expected": "near_duplicate_block",
+        "observed": "near_duplicate_block",
+        "passed": true
+      }
+    ]
+  }
+}

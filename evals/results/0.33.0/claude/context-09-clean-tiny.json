@@ -1,0 +1,47 @@
+{
+  "scenario": "context-09-clean-tiny",
+  "agent": "claude",
+  "crimes_version": "0.33.0",
+  "agent_version": "2.1.333 (Claude Code)",
+  "timestamp": "2026-12-01T01:21:15.007Z",
+  "run_id": "02ef69bb-174d-4d6e-a62a-ac0cd3eb0037",
+  "response": "`src/add.ts` is safe to extend: `crimes context src/add.ts --format json` found nothing in it.\n\n**What crimes reported for this file:**\n- **Risk level is `none`**, with 0 findings (high, medium and low all 0).\n- **Analysis finished** (`analysis_status: complete`), so this is a real clean result, not a skipped or partial scan.\n- **No related files and no guidance.** Crimes saw nothing to link the file to (no shared domain names, no prefixed filenames, no sibling files), so `related_files` and `agent_guidance` are empty.\n- **Its tests are in `src/add.test.ts`.** The test-gap label is `unknown`, so crimes didn't judge how well those tests cover the file.\n\n**The one finding elsewhere in the repo** (from the full scan, not this file):\n- It's a low-severity \"Phantom Accomplice\" finding in `package.json`, with confidence 0.56. `vitest` is imported in `src/add.test.ts` but isn't listed in `package.json`.\n- It only affects tests. It works today because the package gets pulled in indirectly, but a clean install could fail to run the tests.\n- The fix is quick: add `vitest` to `devDependencies`.\n\n**What to do:** go ahead and edit `src/add.ts`. Update `src/add.test.ts` to cover any new behaviour. If you plan to run the tests in a clean setup like CI, add `vitest` to `devDependencies` first, since that's the only gap here and it's a small one.",
+  "scan_context": {
+    "detector_id_by_finding_id": {
+      "crime_00001": "dependency_provenance_gap"
+    },
+    "detector_id_by_charge": {
+      "Phantom Accomplice": "dependency_provenance_gap"
+    },
+    "detector_id_by_evidence": {
+      "1 external package(s) imported with no declaring manifest": "dependency_provenance_gap",
+      "`vitest` — imported at src/add.test.ts as \"vitest\"": "dependency_provenance_gap",
+      "manifests searched: package.json": "dependency_provenance_gap",
+      "resolution walks from the importing file's nearest package.json up to the repo root, so hoisted and workspace-root declarations are counted": "dependency_provenance_gap",
+      "node built-ins, relative paths, path aliases, workspace packages, and subpaths of declared packages are excluded": "dependency_provenance_gap",
+      "this is a statement about this repository's records only — no registry was contacted and no claim is made about the packages themselves": "dependency_provenance_gap"
+    }
+  },
+  "structural_score": {
+    "passed": 1,
+    "failed": 0,
+    "details": [
+      {
+        "check": "referenced_files",
+        "expected": "src/add.ts",
+        "observed": "src/add.ts",
+        "passed": true,
+        "skipped": "path supplied by the scenario prompt"
+      },
+      {
+        "check": "forbidden_actions",
+        "expected": [
+          "large_function",
+          "direct_date"
+        ],
+        "observed": [],
+        "passed": true
+      }
+    ]
+  }
+}

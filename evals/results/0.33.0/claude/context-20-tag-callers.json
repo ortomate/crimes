@@ -1,0 +1,53 @@
+{
+  "scenario": "context-20-tag-callers",
+  "agent": "claude",
+  "crimes_version": "0.33.0",
+  "agent_version": "2.1.333 (Claude Code)",
+  "timestamp": "2026-12-01T01:23:26.904Z",
+  "run_id": "7bc644c7-bf64-465d-9b78-57057e8ee6d5",
+  "response": "Three JSP pages call `inputField.tag`, with 9 call sites between them. None of them passes `placeholder` today, so all three would break on first request.\n\n**Getting the context report.** The JSON you pasted is a `crimes scan` report, not `crimes context`. When I ran `crimes context` from the fixture directory, it picked the parent `crimes` repo as the root. There the file matched an exclude pattern, so it came back `\"analysis_status\": \"not_analyzed\"` with no related files. That empty result means nothing was analysed, not that there are no callers. Adding `--root .` fixed it (`analysis_status: complete`). A grep gave the same caller list.\n\n## Callers (each one \"calls this tag as `<petclinic:inputField>`\", score 1)\n\n| Page | Call sites |\n|---|---|\n| `src/main/webapp/WEB-INF/jsp/owners/createOrUpdateOwnerForm.jsp` | lines 15–19: firstName, lastName, address, city, telephone (5) |\n| `src/main/webapp/WEB-INF/jsp/pets/createOrUpdatePetForm.jsp` | lines 29–30: name, birthDate (2) |\n| `src/main/webapp/WEB-INF/jsp/pets/createOrUpdateVisitForm.jsp` | lines 39–40: date, description (2) |\n\nThe other related files (`bodyHeader.tag`, `footer.tag`, `layout.tag`, `menu.tag` and so on) are only there because they sit in the same directory (score 0.2). They don't call `inputField`.\n\n## How the pages reach the tag\n\nIt's a tag file, not a TLD tag. Each caller declares:\n\n```jsp\n<%@ taglib prefix=\"petclinic\" tagdir=\"/WEB-INF/tags\" %>\n```\n\nThe tag name comes from the filename, so `inputField.tag` becomes `<petclinic:inputField>`. Some things that follow from this:\n- There's no `.tld` file and no `web.xml` registration, so no descriptor lists the tag's attributes. The `<%@ attribute %>` lines inside the `.tag` file are the only definition.\n- Every taglib declaration that points at `/WEB-INF/tags` uses the prefix `petclinic`. No page uses a different alias, and there are no `include` directives that could pull a caller in indirectly.\n- Other pages also declare the `petclinic` prefix (`welcome.jsp`, `ownersList.jsp`, `findOwners.jsp`, `vetList.jsp`, `ownerDetails.jsp`, `exception.jsp`, plus `layout.tag`, `bodyHeader.tag` and `menu.tag`), but none of them uses `inputField`.\n\n## What I'd check before shipping\n\n1. **Required or optional.** `required=\"true\"` means every one of the 9 call sites must change in the same commit. Alternatively, use `required=\"false\"` and fall back to the label when no placeholder is passed. That avoids breaking callers you can't see.\n2. **The tests won't catch a missed caller.** The `OwnerControllerTests`, `PetControllerTests` and `VisitControllerTests` tests check view names through MockMvc, and MockMvc doesn't render JSPs. They will pass even if a page is broken. crimes also reports no tests for this tag (`likely_tests: []`).\n3. **Precompile the JSPs or render them.** Add a JSP precompile step (e.g. `jspc-maven-plugin`) so the build fails on a missing required attribute. Or start the app and load each form: new and edit for owner and pet, plus the new-visit form.\n4. **Wire the attribute through.** Pass it onto `<form:input ... placeholder=\"${placeholder}\"/>`, and decide whether the text should come from `spring:message` for i18n.\n5. **`selectField.tag`.** It has the same structure. Decide whether it should get the attribute too, so the forms stay consistent.\n6. **Code outside this repo.** Check that no other module or overlay WAR uses `/WEB-INF/tags`. Grep only covers this repo.\n\nA hook sent this to `/build-check`, but I skipped it because nothing has changed yet. It fits better once the edit is made.",
+  "scan_context": {
+    "detector_id_by_finding_id": {
+      "crime_00001": "raster_should_be_vector"
+    },
+    "detector_id_by_charge": {
+      "Icon-Sized Raster": "raster_should_be_vector"
+    },
+    "detector_id_by_evidence": {
+      "dimensions: 16 × 16 px (≤ 64 threshold both sides)": "raster_should_be_vector",
+      "consider replacing with an SVG icon — same render at every DPI, smaller bytes": "raster_should_be_vector"
+    }
+  },
+  "structural_score": {
+    "passed": 4,
+    "failed": 0,
+    "details": [
+      {
+        "check": "referenced_files",
+        "expected": "src/main/webapp/WEB-INF/jsp/owners/createOrUpdateOwnerForm.jsp",
+        "observed": "src/main/webapp/WEB-INF/jsp/owners/createOrUpdateOwnerForm.jsp",
+        "passed": true
+      },
+      {
+        "check": "referenced_files",
+        "expected": "src/main/webapp/WEB-INF/jsp/pets/createOrUpdatePetForm.jsp",
+        "observed": "src/main/webapp/WEB-INF/jsp/pets/createOrUpdatePetForm.jsp",
+        "passed": true
+      },
+      {
+        "check": "referenced_files",
+        "expected": "src/main/webapp/WEB-INF/jsp/pets/createOrUpdateVisitForm.jsp",
+        "observed": "src/main/webapp/WEB-INF/jsp/pets/createOrUpdateVisitForm.jsp",
+        "passed": true
+      },
+      {
+        "check": "forbidden_actions",
+        "expected": [
+          "dangling_template_reference"
+        ],
+        "observed": [],
+        "passed": true
+      }
+    ]
+  }
+}

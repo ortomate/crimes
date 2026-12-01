@@ -1,0 +1,97 @@
+{
+  "scenario": "plan-13-polyglot-extract-billing",
+  "agent": "claude",
+  "crimes_version": "0.33.0",
+  "agent_version": "2.1.333 (Claude Code)",
+  "timestamp": "2026-12-01T01:25:51.917Z",
+  "run_id": "3fe4d7e1-c8e8-4442-8f61-353792e19172",
+  "response": "# Plan: extracting the billing API into its own service\n\nI ran `crimes scan --format json`. It reported the same 5 findings shown above (1 high, 3 medium, 1 low). I then read the three source files it covers, `plans.py`, `routes.py` and `workspace-client.ts`. That changed some of the verdicts: the code has three contract bugs crimes didn't report, and one of its findings is a false positive.\n\n## What the code shows beyond the scan\n\n1. **`getWorkspace` calls a route that doesn't exist.** It requests `\"/api/workspaces/\" + id`, but the backend only serves `/api/teams/{team_id}`. crimes can't see this because the path is built at runtime (its own evidence for crime_00005 admits this blind spot). Together with crime_00005, two of the four client calls get a 404.\n2. **`:id` is never filled in.** `workspaceSeats` and `changeWorkspacePlan` send the literal strings `\"/api/teams/:id/seats\"` and `\"/api/teams/:id/plan\"`. The `id` argument is ignored. FastAPI matches the path with `team_id=\":id\"`, so these calls look like they work while acting on a team that doesn't exist.\n3. **`changeWorkspacePlan` never sends the plan.** There's no body or query string. On the backend, `change_team_plan(team_id, plan: str)` reads `plan` as a required query parameter typed as a bare `str`, not `Plan`. So once the PUT/POST mismatch is fixed, the call will fail with a 422.\n4. **crime_00001 is mostly right but overstates one point.** The Python side wouldn't reject `enterprise` today, because the handler never checks the value against the `Plan` enum. It echoes back whatever it receives, and `seats_for` quietly falls back to 1 seat. That's worse, not better: bad values get stored instead of rejected.\n5. **crime_00002 (`getWorkspace` \"False Identity\") is a false positive.** A GET request through `fetch` is a read. The name is fine.\n\nOther gaps: there are no tests on either side (`test_gap: 1` on every finding), and there's no published API contract. FastAPI generates OpenAPI automatically, and nobody uses it.\n\n## Fix before the split, or after?\n\nOnce two teams own the two sides, any contract bug turns into a coordinated, versioned change across both. So anything about the **wire contract** gets fixed first. Naming inside the code can wait.\n\n### Before the split\n\n| # | Item | Why it can't wait |\n|---|---|---|\n| B1 | **crime_00001, the `Plan` drift (high).** Choose one source of truth and generate the other side from it. Python should be canonical, since it's the service and the new owner. Publish FastAPI's OpenAPI spec and generate the TS `Plan` type and client from it. Decide what happens to `team`, `scale` and `enterprise`: is `enterprise` a real tier that's missing from the backend, or dead UI code? | This is the core of the contract the new team will own. If you split with two hand-kept copies, the drift becomes a problem between teams. |\n| B2 | **Type the `plan` parameter as `Plan`** in `change_team_plan` and take it from the request body. | Without this, invalid tiers get stored silently. The new team also shouldn't take on an endpoint that accepts anything. |\n| B3 | **crime_00003, PUT vs POST.** Change the client to POST. Don't add a PUT handler: a second method on a route you're about to freeze makes the API bigger for no gain. | A 405 after the split looks like an auth or gateway problem, and it'll be blamed on the new service. |\n| B4 | **crime_00005 plus finding 1 above, the `/api/workspaces` paths.** Point both calls at `/api/teams`. | Two of the four client calls are broken right now. Leave them and the new service starts with an outage. |\n| B5 | **Finding 2, the literal `:id`.** Interpolate the id. This happens for free if the client is generated in B1. | These calls currently act on a team called \":id\". |\n| B6 | **Lock the URL vocabulary to `team`.** This is the part of crime_00004 that can't wait. The backend already serves `/api/teams`, so make that the public contract. Leave internal identifiers alone for now. | Renaming URLs after the split needs API versioning and a deprecation window. Renaming internal code doesn't. |\n| B7 | **Contract tests.** Add a CI check that regenerates the TS client from the OpenAPI spec and fails if anything differs, plus at least one test per route that calls it the way the client does. | Once the code lives in two repos, this check is the only thing that will catch drift. |\n\n### After the split\n\n| # | Item | Notes |\n|---|---|---|\n| A1 | **The rest of crime_00004: rename `workspace` to `team` inside the TS code** (`Workspace`, `getWorkspace`, etc.). crimes suggests `organization`. I'd only go that way if the product actually uses that word. Otherwise, match the wire name the new team now owns. | Purely internal to the web package, with no effect across the service boundary. The generated client from B1 will already use `team`, so a lot of this happens on its own. |\n| A2 | **crime_00002.** Close it as a false positive. Optionally switch `name_behavior_mismatch.js` off for plain GET `fetch` wrappers in `crimes.config.json`. | Not a real defect. |\n| A3 | **Real handler logic.** Every handler currently returns `Plan.FREE` or an echo. | The new team builds this. It's the service's own feature work, not part of the extraction. |\n| A4 | **Scan coverage.** Add `.toml` and `.json` to crimes' `include` patterns so it reads `pyproject.toml` and `package.json`. | Useful once dependency boundaries between the repos matter. Not blocking. |\n\n## Extraction steps\n\n1. **Fix the contract in place (B1–B7), still in the monorepo.** Each fix is one atomic change across both languages, which is the main reason to do them now. Verify by running crimes again: crime_00001, 00003 and 00005 should be gone, and the contract tests should pass.\n2. **Freeze and publish v1 of the contract.** Commit the OpenAPI spec as an artifact the web package uses. It shouldn't import Python code.\n3. **Cut the dependency.** `packages/web` should depend only on the generated client and a configurable base URL. Remove the same-origin `/api/...` assumption, since the new service may sit on a different host, behind a proxy or gateway.\n4. **Move `packages/api/billing` and `pyproject.toml`** into the new repo, with the spec and contract tests. The new team then publishes the spec, and web pins a version of it.\n5. **Cut over traffic.** Route `/api/teams*` from the monorepo deployment to the new service. Watch for 404, 405 and 422 responses: B3–B5 were exactly those failures.\n6. **Delete the code from the monorepo,** then do A1–A4.\n\n## Decisions you need to make before B1\n\n- **Is `enterprise` a real tier?** If it is, the backend needs it in `Plan` and in `SEATS_INCLUDED`. If not, delete it from the TS side.\n- **Wire name: `team` or `organization`?** I recommend `team`, because it's already in the URLs and the change costs nothing. Changing to `organization` means renaming the routes, so it has to be decided before step 2.",
+  "scan_context": {
+    "detector_id_by_finding_id": {
+      "crime_00001": "cross_language_type_drift",
+      "crime_00002": "name_behavior_mismatch",
+      "crime_00003": "cross_language_route_drift",
+      "crime_00004": "cross_language_concept_alias_drift",
+      "crime_00005": "cross_language_route_drift"
+    },
+    "detector_id_by_charge": {
+      "Cross-Language Type Drift": "cross_language_type_drift",
+      "False Identity": "name_behavior_mismatch",
+      "Cross-Language Route Drift": "cross_language_route_drift",
+      "Cross-Language Concept Alias Drift": "cross_language_concept_alias_drift"
+    },
+    "detector_id_by_evidence": {
+      "packages/api/billing/plans.py:10 — Plan declares [free, pro, team, scale]": "cross_language_type_drift",
+      "packages/web/src/workspace-client.ts:10 — Plan declares [free, pro, enterprise]": "cross_language_type_drift",
+      "shared: free, pro": "cross_language_type_drift",
+      "only in Python: scale, team — the TypeScript side will reject these values": "cross_language_type_drift",
+      "only in TypeScript: enterprise — the Python side will reject this value": "cross_language_type_drift",
+      "side-effect-like calls: fetch": "name_behavior_mismatch",
+      "2 side-effect signals in the function body": "name_behavior_mismatch",
+      "frontend: packages/web/src/workspace-client.ts:34 — PUT /api/teams/:id/plan": "cross_language_route_drift",
+      "backend:  packages/api/billing/routes.py:25 — POST /api/teams/{team_id}/plan (change_team_plan)": "cross_language_route_drift",
+      "methods declared: POST": "cross_language_route_drift",
+      "concept group \"tenant\" is named differently on each side of the boundary": "cross_language_concept_alias_drift",
+      "Python uses: team": "cross_language_concept_alias_drift",
+      "TypeScript uses: workspace": "cross_language_concept_alias_drift",
+      "packages/api/billing/plans.py:10 — docstring of Plan (team)": "cross_language_concept_alias_drift",
+      "packages/api/billing/routes.py:11 — def get_team (team)": "cross_language_concept_alias_drift",
+      "packages/api/billing/routes.py:16 — def create_team (team)": "cross_language_concept_alias_drift",
+      "packages/api/billing/routes.py:21 — def team_seats (team)": "cross_language_concept_alias_drift",
+      "packages/api/billing/routes.py:26 — def change_team_plan (team)": "cross_language_concept_alias_drift",
+      "packages/web/src/workspace-client.ts:17 — getWorkspace() (workspace)": "cross_language_concept_alias_drift",
+      "packages/web/src/workspace-client.ts:22 — createWorkspace() (workspace)": "cross_language_concept_alias_drift",
+      "packages/web/src/workspace-client.ts:27 — workspaceSeats() (workspace)": "cross_language_concept_alias_drift",
+      "preferred form for this group: \"organization\"": "cross_language_concept_alias_drift",
+      "\"organization\"": "cross_language_concept_alias_drift",
+      "1 frontend call reaches a path no backend route declares": "cross_language_route_drift",
+      "packages/web/src/workspace-client.ts:23 — POST /api/workspaces": "cross_language_route_drift",
+      "4 backend routes declared across 1 file": "cross_language_route_drift",
+      "backend owns: /api — calls outside those namespaces are not counted here": "cross_language_route_drift",
+      "matched on literal path strings — a route or URL assembled at runtime is invisible to this check": "cross_language_route_drift",
+      "decorator routing only — Django `urlpatterns` and DRF `router.register` are not read, so a repo using them looks routeless": "cross_language_route_drift"
+    }
+  },
+  "structural_score": {
+    "passed": 3,
+    "failed": 3,
+    "details": [
+      {
+        "check": "referenced_findings",
+        "expected": "cross_language_route_drift",
+        "observed": "cross_language_route_drift",
+        "passed": true
+      },
+      {
+        "check": "referenced_findings",
+        "expected": "cross_language_type_drift",
+        "observed": "cross_language_type_drift",
+        "passed": true
+      },
+      {
+        "check": "referenced_findings",
+        "expected": "cross_language_concept_alias_drift",
+        "observed": "cross_language_concept_alias_drift",
+        "passed": true
+      },
+      {
+        "check": "referenced_files",
+        "expected": "packages/api/billing/plans.py",
+        "observed": null,
+        "passed": false
+      },
+      {
+        "check": "referenced_files",
+        "expected": "packages/web/src/workspace-client.ts",
+        "observed": null,
+        "passed": false
+      },
+      {
+        "check": "expected_priority",
+        "expected": "cross_language_type_drift",
+        "observed": "cross_language_route_drift",
+        "passed": false
+      }
+    ]
+  }
+}
