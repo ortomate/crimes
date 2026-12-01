@@ -1337,3 +1337,28 @@ capture passed into a function that takes `now`; the eight disputed files
 are all among them. All 22 eval fixtures scan byte-identically (no
 fixture holds a parameter default or a boundary file reading the clock),
 so the baseline is carried forward.
+
+## 0.32.2: a switch over one field is not a disagreeing rule
+
+`duplicated_policy`'s near-clone pass groups rules that share a shape and
+differ in one literal. When the rule is a bare comparison, the shape is
+just `(? === .kind)`: the receiver is blanked with the literal, so every
+`x.kind === "…"` in a repository becomes one family. Two `fp` verdicts
+(2026-09-22 and 2026-12-01 rollups, two repositories) named it: unrelated
+unions switching on `.kind`, and one status field on two unrelated
+records.
+
+Across thirteen local repositories, 27 of the 62 `disagreeing_variants`
+findings were families of bare comparisons, ten of them `high`. Every one
+was read at its comparisons and every one is an enum being discriminated:
+lifecycle statuses, error and HTTP status codes, keyboard keys, step names,
+DNS record types. None was one decision whose value had drifted. The pass
+now skips a family whose every variant is one field compared with one
+literal, on any field name. That replaces the narrower skip for role,
+status and plan names in three or more files, which it contains.
+
+Still reported: compound rules differing in one literal (the shared
+remainder is what makes them one rule), and, by
+`duplicated_role_status_plan_check`, one literal compared in different
+ways across files. `magic_domain_literal_scatter` on a field name shared by
+unrelated state machines (two verdicts) is unchanged and still open.

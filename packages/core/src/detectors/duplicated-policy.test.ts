@@ -178,6 +178,25 @@ describe("duplicated_policy — false-positive boundaries", () => {
     expect(await runOn(repo)).toHaveLength(0);
   });
 
+  it("does not call a switch over one field a set of disagreeing variants", async () => {
+    // Unrelated unions sharing a field name, and one union's cases in
+    // two files: each asks which case it holds, on any field name.
+    const cases: Array<Record<string, string>> = [
+      {
+        "src/result.ts": `export function f(result) { if (result.kind === "ok") return 1; return 0; }`,
+        "src/tree.ts": `export function g(node) { if (node.kind === "leaf") return 1; return 0; }`,
+        "src/draft.ts": `export function h(draft) { if (draft.kind === "empty") return 1; return 0; }`,
+      },
+      {
+        "src/link.ts": `export function f(link) { return link.status !== "closed"; }`,
+        "src/ticket.ts": `export function g(ticket) { return ticket.status !== "on_hold"; }`,
+      },
+    ];
+    for (const files of cases) {
+      expect(await runOn(await makeRepo(files))).toHaveLength(0);
+    }
+  });
+
   it("leaves the bare role-comparison divergence to duplicated_role_status_plan_check", async () => {
     // Three files, two expression shapes, a bare comparison on a policy
     // name — the exact conditions of the 0.6.0 detector.
