@@ -7,7 +7,8 @@ import {
   SUPPRESSION_MIN_REASON_LENGTH,
   SUPPRESSION_STALE_AGE_DAYS,
 } from "./audit-suppressions.js";
-import { SCHEMA_VERSION } from "./finding.js";
+import { SCHEMA_VERSION, type Finding } from "./finding.js";
+import { fingerprintFinding } from "./fingerprint.js";
 import { MalformedSuppressionsError } from "./suppressions.js";
 
 const NOW_ISO = "2026-05-17T12:00:00.000Z";
@@ -195,6 +196,75 @@ describe("auditSuppressions", () => {
     const report = auditSuppressions({ root, now: NOW });
     expect(report.total).toBe(1);
     expect(report.flagged_count).toBe(0);
+    expect(report.entries[0]!.concerns).toEqual([]);
+  });
+});
+
+describe("auditSuppressions — checked against a scan", () => {
+  const live = (over: Partial<Finding> = {}): Finding => ({
+    id: "crime_00001",
+    fingerprint: "",
+    type: "large_function",
+    pack: "language-js",
+    detector_id: "large_function.js",
+    charge: "God Function",
+    severity: "medium",
+    confidence: 0.9,
+    file: "src/a.ts",
+    symbol: "fn",
+    lines: [1, 100],
+    summary: "spans 100 lines",
+    evidence: [],
+    effort: "small",
+    fix_shape: "extract pure helpers",
+    scores: { severity: 0.9, confidence: 0.9 },
+    ...over,
+  });
+  const entry = (fingerprint: string) => ({
+    fingerprint,
+    type: "large_function",
+    reason: "A long reason that is specific enough to pass the audit.",
+    created_at: NOW_ISO,
+  });
+
+  it("flags an entry that matches no finding, and leaves a matching one clean", async () => {
+    const root = await tempRoot();
+    const kept = live();
+    await writeSuppressionsFile(root, [
+      entry(fingerprintFinding(kept)),
+      entry("large_function::src/gone.ts::old"),
+    ]);
+    const report = auditSuppressions({ root, now: NOW, findings: [kept] });
+    expect(report.checked_against_scan).toBe(true);
+    const byPrint = new Map(report.entries.map((e) => [e.fingerprint, e.concerns]));
+    expect(byPrint.get(fingerprintFinding(kept))).toEqual([]);
+    expect(byPrint.get("large_function::src/gone.ts::old")).toEqual([
+      "no_longer_reported",
+    ]);
+    expect(report.flagged_count).toBe(1);
+  });
+
+  it("names the live fingerprint for a superseded entry", async () => {
+    const root = await tempRoot();
+    // A pre-0.8.0 print has no claim segment; the finding is still live
+    // with its claim, so the entry no longer silences it.
+    await writeSuppressionsFile(root, [entry("large_function::src/a.ts::fn")]);
+    const report = auditSuppressions({
+      root,
+      now: NOW,
+      findings: [live({ claim: "too_long" })],
+    });
+    expect(report.entries[0]!.concerns).toEqual(["superseded"]);
+    expect(report.entries[0]!.superseded_by).toBe(
+      "large_function/too_long::src/a.ts::fn",
+    );
+  });
+
+  it("adds no match concerns and no flag without a scan", async () => {
+    const root = await tempRoot();
+    await writeSuppressionsFile(root, [entry("large_function::src/gone.ts::old")]);
+    const report = auditSuppressions({ root, now: NOW });
+    expect(report.checked_against_scan).toBeUndefined();
     expect(report.entries[0]!.concerns).toEqual([]);
   });
 });

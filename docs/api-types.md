@@ -357,6 +357,7 @@ export interface AuditSuppressionsReport {
     total: number;
     flagged_count: number;
     entries: AuditSuppressionEntry[];
+    checked_against_scan?: true;
 }
 ```
 
@@ -443,7 +444,7 @@ export type AcceptedBaselineSchemaVersion = "0.8.0" | "0.1.0" | "0.2.0" | "0.3.0
 [Source](https://github.com/ortomate/crimes/blob/main/packages/core/src/audit-suppressions.ts).
 
 ```ts
-export type AuditConcern = "stale" | "short_reason" | "vague_reason";
+export type AuditConcern = "stale" | "short_reason" | "vague_reason" | "no_longer_reported" | "superseded";
 ```
 
 ## AuditSuppressionEntry
@@ -454,6 +455,7 @@ export type AuditConcern = "stale" | "short_reason" | "vague_reason";
 export interface AuditSuppressionEntry extends SuppressionEntry {
     age_days: number;
     concerns: AuditConcern[];
+    superseded_by?: string;
 }
 ```
 

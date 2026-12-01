@@ -133,4 +133,33 @@ describe("crimes audit-suppressions", () => {
     expect(result.exitCode).toBe(2);
     expect(result.stderr).toContain("malformed");
   });
+
+  it("--scan flags an entry that matches no finding", async () => {
+    const root = await mkdtemp(join(tmpdir(), "crimes-audit-scan-"));
+    await mkdir(join(root, "src"), { recursive: true });
+    await writeFile(join(root, "src", "index.ts"), "export const answer = 42;\n", "utf8");
+    await seedSuppressions(root, [
+      {
+        fingerprint: "large_function::src/gone.ts::old",
+        type: "large_function",
+        reason: "A specific reason long enough to pass the reason checks.",
+        created_at: "2026-05-01T00:00:00.000Z",
+      },
+    ]);
+
+    const plain = JSON.parse(
+      (await runCli(["audit-suppressions", "--format", "json"], root)).stdout,
+    );
+    expect(plain.checked_against_scan).toBeUndefined();
+    expect(plain.entries[0].concerns).not.toContain("no_longer_reported");
+
+    const result = await runCli(
+      ["audit-suppressions", "--scan", "--format", "json"],
+      root,
+    );
+    expect(result.exitCode).toBe(0);
+    const report = JSON.parse(result.stdout);
+    expect(report.checked_against_scan).toBe(true);
+    expect(report.entries[0].concerns).toContain("no_longer_reported");
+  });
 });
