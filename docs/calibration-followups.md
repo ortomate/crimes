@@ -1362,3 +1362,29 @@ remainder is what makes them one rule), and, by
 `duplicated_role_status_plan_check`, one literal compared in different
 ways across files. `magic_domain_literal_scatter` on a field name shared by
 unrelated state machines (two verdicts) is unchanged and still open.
+
+## 0.32.3: a typed union and a schema column are definitions
+
+`magic_domain_literal_scatter` skips a literal once an exported constant
+defines it. Two `fp` verdicts (2026-09-22 rollup, two repositories) were
+literals that already had a definition the detector could not see:
+
+- **A one-line exported literal union.** `export type Visibility = "shown" |
+  "archived"` defines its members at least as firmly as an exported
+  constant: the compiler checks every comparison against the type. It now
+  marks the literal as defined. Multi-line unions were already left out
+  of the index.
+- **A column name passed to a query builder.** `.eq("status", "ready")`,
+  `.select("status")`, `.where(…)`, `.orderBy(…)`: the first argument names
+  a schema column, which is where it is defined. Only that argument is
+  skipped; the value beside it (`"ready"`) still counts.
+
+Measured on thirteen local repositories: 327 → 250 findings. 77
+fingerprints disappeared; five of their literals (`"status"` in four
+repositories) still fire on fewer files under a new anchor. About three
+quarters of the removals are literals with an exported union; the rest are
+query columns. A sample of each was read at its definition or call. The
+union rule shares the exported-constant rule's reach: one definition
+anywhere in the repository covers every use of the literal, including
+uses in an unrelated module. That is deliberate consistency, not
+precision, and the first thing to revisit if a missed scatter is reported.
