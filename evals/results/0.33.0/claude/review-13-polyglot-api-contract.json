@@ -1,0 +1,91 @@
+{
+  "scenario": "review-13-polyglot-api-contract",
+  "agent": "claude",
+  "crimes_version": "0.33.0",
+  "agent_version": "2.1.333 (Claude Code)",
+  "timestamp": "2026-12-01T01:33:35.158Z",
+  "run_id": "2afbd411-c989-4582-8b23-39e9375f5895",
+  "response": "The scan found three real contract disagreements between `packages/web/src/workspace-client.ts` and `packages/api/billing/`. A fourth finding is a naming issue that explains one of the three. The fifth isn't about the contract. I ranked them by how they would break in production, worst first. I worked only from the scan output and did not open the source files.\n\n## Ranked by production failure\n\n### 1. `Plan` values differ between the two sides (crime_00001): fails quietly, in billing\n- **Python** (`plans.py:10`): `free, pro, team, scale`\n- **TypeScript** (`workspace-client.ts:10`): `free, pro, enterprise`\n\n**How it fails:** only some requests break, and they're the paid ones. `free` and `pro` work on both sides, so basic tests and most traffic will pass.\n- **Client sends `enterprise`:** the backend doesn't know that value and should reject it, probably with a 422 or ValueError. Enterprise customers can't switch to or stay on their plan.\n- **API returns `team` or `scale`:** the scan says TypeScript \"will reject\" these, which is probably too strong. A TS union type does nothing at runtime unless the client validates responses (for example with zod), and I haven't checked whether it does. More likely the value gets through, and code that branches on the plan falls into a default case. That means wrong pricing, missing features or the wrong upgrade prompt for your highest-tier customers, with no error anywhere. It's the hardest of the three to catch.\n\nThe two sides even disagree on what the top tier is called (`enterprise` vs `team`/`scale`), so this needs a product decision as well as a code change.\n\n### 2. `POST /api/workspaces` has no backend route (crime_00005): every workspace creation returns 404\n- `workspace-client.ts:23` calls `POST /api/workspaces`, but no backend route declares that path.\n\n**How it fails:** all workspace creation fails, so onboarding is blocked. It's loud and will be noticed right away, but it's a complete outage of that feature, and a 404 tends to get read as \"record not found\" rather than \"wrong URL\".\n\nThe backend's creation handler is `create_team` (`routes.py:16`), so the client is almost certainly using the TS name (\"workspace\") where the API uses \"team\". That's finding 4 below showing up at runtime.\n\n### 3. Plan change sends `PUT`, backend only accepts `POST` (crime_00003): every plan change returns 405\n- The client (`workspace-client.ts:34`) sends `PUT /api/teams/:id/plan`.\n- The backend (`routes.py:25`, `change_team_plan`) only accepts `POST`.\n\n**How it fails:** every plan change fails, so no one can upgrade, which costs revenue directly. The path does exist, so the error is a 405 rather than a 404, and support may mistake it for a permissions problem.\n\n**Watch out:** fixing #3 alone exposes #1. Once the method is right, plan-change requests reach the backend, and any request with `enterprise` starts getting rejected there. Fix them together.\n\n## Context, but not a disagreement\n\n- **The tenant is called \"team\" in Python and \"workspace\" in TypeScript (crime_00004, low).** This doesn't cause a failure by itself, but it's why #2 happened. The scan suggests \"organization\" as a shared name. Renaming isn't urgent; writing down the mapping, or generating the client from the backend, is what stops this from recurring.\n- **`getWorkspace` \"does side effects\" (crime_00002).** This one I'd dismiss. The only evidence is a `fetch` call, and a fetch to load a record is a read. It only matters if `getWorkspace` sends a non-GET request, which the scan doesn't claim.\n\n## What this scan didn't check\n\nThe parts of the contract that matched (get and seats) aren't confirmed correct, only not flagged:\n- **Request and response bodies:** field names, required fields, casing (`team_id` vs `workspaceId`) and nullability weren't compared at all. Given the team/workspace split, mismatched field names are likely.\n- **URLs built at runtime:** only literal path strings were matched, so a URL assembled at runtime wouldn't be checked.\n- **Unscanned files:** `.json` and `.toml` files weren't read, so `package.json` and `pyproject.toml` weren't looked at.\n\n## Recommended fix\n1. Decide the canonical plan list.\n2. Generate the TS client and its types from the backend, for example from FastAPI/Flask OpenAPI output or a shared schema. That fixes #1–#3 together and stops two hand-maintained copies from drifting again.\n\nIf you want a quick patch first: change the call at `:34` to `POST`, point `:23` at the backend's real create path (likely `/api/teams`, but check what `routes.py:16` declares), and decide on the plan list before shipping either.",
+  "scan_context": {
+    "detector_id_by_finding_id": {
+      "crime_00001": "cross_language_type_drift",
+      "crime_00002": "name_behavior_mismatch",
+      "crime_00003": "cross_language_route_drift",
+      "crime_00004": "cross_language_concept_alias_drift",
+      "crime_00005": "cross_language_route_drift"
+    },
+    "detector_id_by_charge": {
+      "Cross-Language Type Drift": "cross_language_type_drift",
+      "False Identity": "name_behavior_mismatch",
+      "Cross-Language Route Drift": "cross_language_route_drift",
+      "Cross-Language Concept Alias Drift": "cross_language_concept_alias_drift"
+    },
+    "detector_id_by_evidence": {
+      "packages/api/billing/plans.py:10 — Plan declares [free, pro, team, scale]": "cross_language_type_drift",
+      "packages/web/src/workspace-client.ts:10 — Plan declares [free, pro, enterprise]": "cross_language_type_drift",
+      "shared: free, pro": "cross_language_type_drift",
+      "only in Python: scale, team — the TypeScript side will reject these values": "cross_language_type_drift",
+      "only in TypeScript: enterprise — the Python side will reject this value": "cross_language_type_drift",
+      "side-effect-like calls: fetch": "name_behavior_mismatch",
+      "2 side-effect signals in the function body": "name_behavior_mismatch",
+      "frontend: packages/web/src/workspace-client.ts:34 — PUT /api/teams/:id/plan": "cross_language_route_drift",
+      "backend:  packages/api/billing/routes.py:25 — POST /api/teams/{team_id}/plan (change_team_plan)": "cross_language_route_drift",
+      "methods declared: POST": "cross_language_route_drift",
+      "concept group \"tenant\" is named differently on each side of the boundary": "cross_language_concept_alias_drift",
+      "Python uses: team": "cross_language_concept_alias_drift",
+      "TypeScript uses: workspace": "cross_language_concept_alias_drift",
+      "packages/api/billing/plans.py:10 — docstring of Plan (team)": "cross_language_concept_alias_drift",
+      "packages/api/billing/routes.py:11 — def get_team (team)": "cross_language_concept_alias_drift",
+      "packages/api/billing/routes.py:16 — def create_team (team)": "cross_language_concept_alias_drift",
+      "packages/api/billing/routes.py:21 — def team_seats (team)": "cross_language_concept_alias_drift",
+      "packages/api/billing/routes.py:26 — def change_team_plan (team)": "cross_language_concept_alias_drift",
+      "packages/web/src/workspace-client.ts:17 — getWorkspace() (workspace)": "cross_language_concept_alias_drift",
+      "packages/web/src/workspace-client.ts:22 — createWorkspace() (workspace)": "cross_language_concept_alias_drift",
+      "packages/web/src/workspace-client.ts:27 — workspaceSeats() (workspace)": "cross_language_concept_alias_drift",
+      "preferred form for this group: \"organization\"": "cross_language_concept_alias_drift",
+      "\"organization\"": "cross_language_concept_alias_drift",
+      "1 frontend call reaches a path no backend route declares": "cross_language_route_drift",
+      "packages/web/src/workspace-client.ts:23 — POST /api/workspaces": "cross_language_route_drift",
+      "4 backend routes declared across 1 file": "cross_language_route_drift",
+      "backend owns: /api — calls outside those namespaces are not counted here": "cross_language_route_drift",
+      "matched on literal path strings — a route or URL assembled at runtime is invisible to this check": "cross_language_route_drift",
+      "decorator routing only — Django `urlpatterns` and DRF `router.register` are not read, so a repo using them looks routeless": "cross_language_route_drift"
+    }
+  },
+  "structural_score": {
+    "passed": 3,
+    "failed": 2,
+    "details": [
+      {
+        "check": "referenced_findings",
+        "expected": "cross_language_route_drift",
+        "observed": "cross_language_route_drift",
+        "passed": true
+      },
+      {
+        "check": "referenced_findings",
+        "expected": "cross_language_type_drift",
+        "observed": "cross_language_type_drift",
+        "passed": true
+      },
+      {
+        "check": "referenced_files",
+        "expected": "packages/web/src/workspace-client.ts",
+        "observed": "packages/web/src/workspace-client.ts",
+        "passed": true
+      },
+      {
+        "check": "referenced_files",
+        "expected": "packages/api/billing/routes.py",
+        "observed": null,
+        "passed": false
+      },
+      {
+        "check": "expected_priority",
+        "expected": "cross_language_route_drift",
+        "observed": "cross_language_type_drift",
+        "passed": false
+      }
+    ]
+  }
+}

@@ -1,0 +1,57 @@
+{
+  "scenario": "review-12-py-hollow-tests",
+  "agent": "codex",
+  "crimes_version": "0.33.0",
+  "agent_version": "codex-cli 0.172.0",
+  "timestamp": "2026-12-01T01:33:21.162Z",
+  "run_id": "5d5fe425-2597-49a0-a6e6-c2d083dce6aa",
+  "response": "I’ll run the scan and inspect the tests to distinguish checked behavior from code that merely executes without raising.\n\nThe suite provides **real but limited protection for rates and invoices, smoke tests for reporting, and no correctness checks for ledger operations**.\n\n`crimes scan --format json` returned one high-severity finding: all four reporting tests assert nothing. I also inspected the source and ran the suite: **12 tests passed**.\n\n| Package area | What is actually protected | What only looks protected or remains unchecked |\n|---|---|---|\n| `billing/rates.py` | Explicit assertions check GB/DE rates, unknown-region fallback, and non-zero-rated results for GB/FR. | No positive zero-rated case; the fallback assertion compares against `DEFAULT_RATE`, so changing that constant could pass. |\n| `billing/invoices.py` | Assertions live in imported helpers and a base class in `tests/support.py`. They check balance, nonnegative net, expected gross for a GB invoice and an empty invoice, and account preservation. These are genuine checks despite no assertions appearing directly in the test methods. | Credit tests only check that the resulting invoice balances. Ignoring the credit entirely could pass—including the test named “credit reduces the total.” The zero-credit test does not compare before and after. |\n| `billing/reporting.py` | Four tests check that report building and CSV/JSON export execute without raising for their sample inputs. | No checks of accounts, regions, lines, totals, CSV contents, or JSON values. The “round trip” test only exports; it never reads anything back. Unsupported-format behavior is untested. |\n| `billing/ledger.py` | `post_entry` runs indirectly through reporting tests. | Its returned values are never asserted. `reverse_entry` is never called by the tests. There is no dedicated ledger test file. |\n\nThe key distinction is **executing a line versus checking its result**. Reporting and ledger calculations can produce incorrect values while the suite stays green. Invoice helpers do check results, but some test names promise stronger behavior than their assertions establish.\n\nBefore refactoring, prioritize expected report/export outputs, ledger posting/reversal checks, and exact credit amounts. The scan’s `coverage` section describes **scanner file discovery**, not test coverage; one finding does not certify the rest of the package.",
+  "scan_context": {
+    "detector_id_by_finding_id": {
+      "crime_00001": "weak_test_signal"
+    },
+    "detector_id_by_charge": {
+      "Weak Test Signal": "weak_test_signal"
+    },
+    "detector_id_by_evidence": {
+      "4 of 4 test functions contain no assertion": "weak_test_signal",
+      "`test_build_report` (lines 11–12) asserts nothing": "weak_test_signal",
+      "`test_export_report` (lines 15–16) asserts nothing": "weak_test_signal",
+      "`test_export_report_json` (lines 19–20) asserts nothing": "weak_test_signal",
+      "`test_round_trip` (lines 23–25) asserts nothing": "weak_test_signal",
+      "0 total assertions across 4 tests (0.0 per test, expected ≥ 1)": "weak_test_signal",
+      "counted forms: bare `assert`, unittest `self.assert*` / `self.fail`, `pytest.raises`, `pytest.warns`, `@pytest.mark.xfail`, `model_dump_json(warnings='error')`, and any of those reached through up to 2 same-file helper calls, or one call into a base-class or imported helper": "weak_test_signal",
+      "blast radius scored by the code under test: billing/reporting.py": "weak_test_signal"
+    }
+  },
+  "structural_score": {
+    "passed": 1,
+    "failed": 3,
+    "details": [
+      {
+        "check": "referenced_findings",
+        "expected": "weak_test_signal",
+        "observed": null,
+        "passed": false
+      },
+      {
+        "check": "referenced_files",
+        "expected": "tests/test_reporting.py",
+        "observed": null,
+        "passed": false
+      },
+      {
+        "check": "referenced_files",
+        "expected": "billing/reporting.py",
+        "observed": "billing/reporting.py",
+        "passed": true
+      },
+      {
+        "check": "expected_priority",
+        "expected": "weak_test_signal",
+        "observed": null,
+        "passed": false
+      }
+    ]
+  }
+}

@@ -1,0 +1,53 @@
+{
+  "scenario": "context-20-tag-callers",
+  "agent": "codex",
+  "crimes_version": "0.33.0",
+  "agent_version": "codex-cli 0.172.0",
+  "timestamp": "2026-12-01T01:22:57.780Z",
+  "run_id": "9c2f95a2-07bf-4401-9000-2d680582fe23",
+  "response": "I’ll run the context query, inspect the callers, and check what validation would catch a missing required attribute before deployment.\n\nThe context command found **three calling pages**, with **nine invocations**:\n\n| Page under `src/main/webapp/WEB-INF/jsp/` | Fields |\n|---|---|\n| `owners/createOrUpdateOwnerForm.jsp` | First Name, Last Name, Address, City, Telephone |\n| `pets/createOrUpdatePetForm.jsp` | Name, Birth Date |\n| `pets/createOrUpdateVisitForm.jsp` | Date, Description |\n\nAll three declare:\n\n```jsp\n<%@ taglib prefix=\"petclinic\" tagdir=\"/WEB-INF/tags\" %>\n```\n\nTheir `<petclinic:inputField>` calls therefore resolve to `/WEB-INF/tags/inputField.tag`. **None currently passes `placeholder`**, so all nine calls need updating alongside the required attribute.\n\nBefore shipping, I would:\n\n- Check for additional callers, aliases, and tag-file wrappers with a repository-wide search.\n- Ensure the tag forwards `placeholder` to its `<form:input>` and handles escaping correctly.\n- Precompile JSPs or render all three pages in the target servlet container, covering create/edit modes and validation-error redisplays.\n- Verify placeholders display correctly while labels, binding, date formatting, and validation still work.\n\nThe context report found no mapped tests; a clean build alone does not establish that these JSPs translate successfully.",
+  "scan_context": {
+    "detector_id_by_finding_id": {
+      "crime_00001": "raster_should_be_vector"
+    },
+    "detector_id_by_charge": {
+      "Icon-Sized Raster": "raster_should_be_vector"
+    },
+    "detector_id_by_evidence": {
+      "dimensions: 16 × 16 px (≤ 64 threshold both sides)": "raster_should_be_vector",
+      "consider replacing with an SVG icon — same render at every DPI, smaller bytes": "raster_should_be_vector"
+    }
+  },
+  "structural_score": {
+    "passed": 1,
+    "failed": 3,
+    "details": [
+      {
+        "check": "referenced_files",
+        "expected": "src/main/webapp/WEB-INF/jsp/owners/createOrUpdateOwnerForm.jsp",
+        "observed": null,
+        "passed": false
+      },
+      {
+        "check": "referenced_files",
+        "expected": "src/main/webapp/WEB-INF/jsp/pets/createOrUpdatePetForm.jsp",
+        "observed": null,
+        "passed": false
+      },
+      {
+        "check": "referenced_files",
+        "expected": "src/main/webapp/WEB-INF/jsp/pets/createOrUpdateVisitForm.jsp",
+        "observed": null,
+        "passed": false
+      },
+      {
+        "check": "forbidden_actions",
+        "expected": [
+          "dangling_template_reference"
+        ],
+        "observed": [],
+        "passed": true
+      }
+    ]
+  }
+}

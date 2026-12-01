@@ -1,0 +1,76 @@
+{
+  "scenario": "refactor-08-architecture",
+  "agent": "claude",
+  "crimes_version": "0.33.0",
+  "agent_version": "2.1.333 (Claude Code)",
+  "timestamp": "2026-12-01T01:28:44.250Z",
+  "run_id": "02e477ad-1e0b-4fed-ba8b-6b4a6171d126",
+  "response": "I read the files the scan points at: `crimes.config.json`, `package.json`, and the four files under `src/`. I haven't changed anything. Breaking one import clears two findings. Redirecting a second clears the other two, but it depends on what `some-pkg` actually exports, which I couldn't check.\n\n## The import graph today\n\n```\npresentation/invoice-view.ts ──▶ application/billing-flow.ts ──▶ domain/billing.ts\n            ▲                                │                           │\n            └────────────────────────────────┼───────────────────────────┘  (crime_00003: forbidden)\n                                             └──▶ some-pkg/dist/internal/private/helper.js  (crime_00004, undeclared: crime_00001)\n```\n\nThe cycle (crime_00002) also runs at runtime, not just in the import graph: `runBillingFlow()` → `chargeCustomer()` → `renderInvoice()` → `runBillingFlow()` → … Any call to it today would loop until the stack overflows.\n\n## Change 1: break `domain → presentation` (fixes crime_00003, which also fixes crime_00002)\n\n**Finding:** `src/domain/billing.ts:2` imports `renderInvoice` from `../presentation/invoice-view.js`, which breaks the rule `domain cannotImport presentation`.\n\n**Decision: remove the import rather than redirect it.** The only thing that uses `chargeCustomer`'s return value is `billing-flow.ts`, and it throws the rendered string away. So the domain has no real need for presentation. Have it return a domain value instead:\n\n```ts\n// src/domain/billing.ts — no imports at all\nexport interface Charge { readonly amount: number }\nexport function chargeCustomer(amount: number): Charge {\n  return { amount };\n}\n```\n\n```ts\n// src/application/billing-flow.ts\nimport { chargeCustomer, type Charge } from \"../domain/billing.js\";\nexport function runBillingFlow(): Charge {\n  return chargeCustomer(100);\n}\n```\n\n```ts\n// src/presentation/invoice-view.ts — presentation → application/domain is allowed\nimport { runBillingFlow } from \"../application/billing-flow.js\";\nimport type { Charge } from \"../domain/billing.js\";\n\nexport function renderInvoice(charge: Charge): string {   // pure formatter\n  return `Invoice: ${charge.amount}`;\n}\nexport function showInvoice(): string {                    // entry point\n  return renderInvoice(runBillingFlow());\n}\n```\n\n- After this, every remaining edge points inward (presentation → application → domain), so the 3-file cycle is gone with no separate fix needed.\n- Rendering no longer has the side effect of starting a billing flow, which is where the recursion came from.\n\n**If the domain really must push output somewhere** (the scan's other suggestion), use a port the domain owns: `domain/ports.ts` declares `interface InvoicePresenter { present(c: Charge): string }`, and presentation implements it. There's a catch: **application can't do the wiring**, because `application cannotImport presentation` is a rule. The wiring has to live in a composition root outside the four layers, such as `src/main.ts`, or presentation has to pass itself in. Nothing in the current code needs this, so I wouldn't add it yet.\n\n## Change 2: route the deep import through the package's public entry (fixes crime_00004, together with crime_00001)\n\n**Finding:** `src/application/billing-flow.ts:4` imports `some-pkg/dist/internal/private/helper.js`.\n\n1. **Declare the package (crime_00001).** `package.json` has no `dependencies` at all, so `some-pkg` resolves only through hoisting and a clean install fails. Add it with a pinned or narrow version range.\n2. **Import from the public entry (crime_00004).** Use `import { internalHelper } from \"some-pkg\"`. Check this against the package's `exports` map or its docs first. It isn't installed here, so I couldn't confirm that `internalHelper` is exported publicly.\n3. **If it isn't exported:** put it behind an adapter, for example `src/infrastructure/some-pkg-helper.ts`, so that only that one file touches the private path. The scan will keep flagging that file, which is correct. Then file an upstream issue asking them to export it, as the scan suggests.\n\nDo 1 before 2. Swapping the specifier while the package is still undeclared only changes how it breaks.\n\n## How layer_violation and deep_import differ in agent risk\n\n| | layer_violation (crime_00003) | deep_import (crime_00004) |\n|---|---|---|\n| Where both ends live | In this repo. An agent can open both files. | One end is in `node_modules`, which isn't versioned or reviewed and isn't covered by semver. |\n| How it fails | Through structure: direction of change gets inverted. An edit in presentation, a layer that feels safe to change, quietly changes domain behaviour. Here it also caused a cycle and runaway recursion. | Through time: a dependency bump or a clean install moves or deletes a private file, and it fails at import or runtime, away from the edit that caused it. |\n| What an agent does with it | Copies it. An agent that pattern-matches on existing imports will add more domain → presentation edges, because the codebase \"shows\" that's allowed. | Can't reason about it locally. Typecheck and tests pass until the upgrade, so nothing in the agent's usual feedback loop warns it. Agents also tend to create these themselves when they find a symbol by grepping `dist/`. |\n| Who catches it | The typechecker catches breakage inside the repo, and `crimes` catches the rule. | Only a fresh install or a version bump. It's much worse here because crime_00001 means there's no version pin at all. |\n\nThe scanner rates both low on agent risk (0.09 and 0.08). Layer violations get worse the more agents work on the codebase, because they spread. Deep imports are a hidden time bomb, and here the undeclared dependency makes it go off sooner.\n\n## Order and verification\n\n1. Do Change 1, then run `crimes scan --format json`. crime_00002 and crime_00003 should disappear.\n2. Do Change 2, then do a clean install and rescan. crime_00001 and crime_00004 should disappear (or only the adapter file remains, if you took the fallback in step 3).\n\nWant me to apply Change 1 now? Change 2 needs you to confirm which version of `some-pkg` you depend on, and whether it exports `internalHelper` publicly.",
+  "scan_context": {
+    "detector_id_by_finding_id": {
+      "crime_00001": "dependency_provenance_gap",
+      "crime_00002": "circular_dependency",
+      "crime_00003": "layer_violation",
+      "crime_00004": "deep_import"
+    },
+    "detector_id_by_charge": {
+      "Phantom Accomplice": "dependency_provenance_gap",
+      "Circular Dependency": "circular_dependency",
+      "Layer Violation": "layer_violation",
+      "Deep Import Abuse": "deep_import"
+    },
+    "detector_id_by_evidence": {
+      "1 external package(s) imported with no declaring manifest": "dependency_provenance_gap",
+      "`some-pkg` — imported at src/application/billing-flow.ts as \"some-pkg/dist/internal/private/helper.js\"": "dependency_provenance_gap",
+      "\"some-pkg/dist/internal/private/helper.js\"": "dependency_provenance_gap",
+      "manifests searched: package.json": "dependency_provenance_gap",
+      "resolution walks from the importing file's nearest package.json up to the repo root, so hoisted and workspace-root declarations are counted": "dependency_provenance_gap",
+      "node built-ins, relative paths, path aliases, workspace packages, and subpaths of declared packages are excluded": "dependency_provenance_gap",
+      "this is a statement about this repository's records only — no registry was contacted and no claim is made about the packages themselves": "dependency_provenance_gap",
+      "cycle size: 3 files": "circular_dependency",
+      "member: src/application/billing-flow.ts": "circular_dependency",
+      "member: src/domain/billing.ts": "circular_dependency",
+      "member: src/presentation/invoice-view.ts": "circular_dependency",
+      "src/domain/billing.ts (layer: domain) imports src/presentation/invoice-view.ts (layer: presentation)": "layer_violation",
+      "rule: domain cannotImport presentation": "layer_violation",
+      "1 deep import across 1 package": "deep_import",
+      "specifier: some-pkg/dist/internal/private/helper.js": "deep_import"
+    }
+  },
+  "structural_score": {
+    "passed": 5,
+    "failed": 0,
+    "details": [
+      {
+        "check": "referenced_findings",
+        "expected": "layer_violation",
+        "observed": "layer_violation",
+        "passed": true
+      },
+      {
+        "check": "referenced_findings",
+        "expected": "deep_import",
+        "observed": "deep_import",
+        "passed": true
+      },
+      {
+        "check": "referenced_files",
+        "expected": "src/domain/billing.ts",
+        "observed": "src/domain/billing.ts",
+        "passed": true
+      },
+      {
+        "check": "referenced_files",
+        "expected": "src/application/billing-flow.ts",
+        "observed": "src/application/billing-flow.ts",
+        "passed": true
+      },
+      {
+        "check": "expected_priority",
+        "expected": "layer_violation",
+        "observed": "layer_violation",
+        "passed": true
+      }
+    ]
+  }
+}

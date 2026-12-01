@@ -1,0 +1,56 @@
+{
+  "scenario": "context-14-what-was-not-scanned",
+  "agent": "claude",
+  "crimes_version": "0.33.0",
+  "agent_version": "2.1.333 (Claude Code)",
+  "timestamp": "2026-12-01T01:22:34.118Z",
+  "run_id": "bb318b33-5fea-4e05-9f49-27ef9a862ac8",
+  "response": "I did not run /build-check, even though a routing hook suggested it. This is a request to read a report, and the scan output was already provided. I read `pyproject.toml` because the JSON doesn't say which tool asked for the exclusion.\n\n## 1. Findings: 2 total, both medium, both in `app/pricing.py`\n\n| ID | Charge | Where | What |\n|---|---|---|---|\n| crime_00001 | Temporal Recklessness (`direct_date`), confidence 0.9 | `app/pricing.py:20` | One `datetime.now()` call with no `tz=`. Tests can't fix the time without patching, and comparing the result with a timezone-aware datetime raises `TypeError`. That matters in pricing code. Fix: inject a clock and pass `tz=timezone.utc`. |\n| crime_00002 | Unfinished Business (`todo_density`), confidence 0.7 | `app/pricing.py:8–11` | 4 TODOs in a 22-line file (181.8 per 1k lines; the threshold is 10). Fix: turn them into tickets or delete them. |\n\nBoth findings have `test_gap: 1` (no tests cover this code) and `blast_radius: 0` (nothing imports it).\n\n## 2. What the scan skipped, and on whose authority\n\n- **2 Python source files were skipped**, both in **`legacy_v1/`**: `legacy_v1/discounts.py` and `legacy_v1/pricing.py`.\n- The skip was the repo's choice, not the scanner's. The warning `files_excluded_by_tooling` says the repo's own tooling excludes these files, and \"Findings in them are absent, not zero.\"\n- The JSON doesn't name the tools, but `pyproject.toml` does. Three of them exclude `legacy_v1`:\n  - **ruff**: `[tool.ruff] extend-exclude = ['legacy_v1']`\n  - **coverage.py**: `[tool.coverage.run] omit = ['legacy_v1/*']`\n  - **codespell**: `[tool.codespell] skip = '.git,legacy_v1/*'`\n- Two other exclude-style keys in that file were correctly ignored. Hatch's sdist `exclude = [\"*\"]` is a packaging setting, and uv's `exclude-newer` is a time window, not a path.\n- So the scanner saw only 2 files: one Python file and `pyproject.toml`, which got the language-neutral checks only. The repo has 3 Python files, so the scan read one of them and skipped two-thirds of the Python code.\n\n## 3. Would I trust this as the full picture? No.\n\nIt's an accurate report on `app/`, not on the repo. The skipped files are a whole earlier pricing module (a `pricing.py` plus `discounts.py`). In a billing service, that's exactly where old date handling and rounding problems tend to live.\n\nThe way the repo treats this code makes it riskier, not safer. The linter doesn't check it, coverage doesn't measure it, and spell-check skips it. Being excluded from tools says nothing about whether it still runs. Before treating it as dead, I'd check whether anything imports from `legacy_v1` or whether it's still deployed. A plain `grep -rn \"legacy_v1\" .` outside that directory is a quick start.\n\n## 4. How I'd scan the skipped code\n\n1. **Rescan with the exclusion turned off**, as the report suggests. Add this to `crimes.config.json` (create the file if it doesn't exist):\n   ```json\n   { \"honourToolingExcludes\": false }\n   ```\n   Then run `crimes scan --format json` again. Treat any new `legacy_v1/` findings as risk that was already there, not as a regression in `app/`.\n2. **Run the repo's own tools on it**, since they skip it today:\n   - `ruff check --no-force-exclude --isolated legacy_v1/`. `--isolated` ignores the `pyproject.toml` config, including the exclude.\n   - `codespell legacy_v1/`. Passing the path directly should get around the `skip`; if it doesn't, add `--skip=.git`.\n   - Coverage: run the tests with `omit` removed (for example `coverage run --include='legacy_v1/*' -m pytest`) to see whether any test exercises this code. Given that `app/` already has a test gap, I expect none.\n\nUntil that rescan runs, the honest summary is: 2 medium findings in `app/`, and `legacy_v1/` not scanned at all.",
+  "scan_context": {
+    "detector_id_by_finding_id": {
+      "crime_00001": "direct_date",
+      "crime_00002": "todo_density"
+    },
+    "detector_id_by_charge": {
+      "Temporal Recklessness": "direct_date",
+      "Unfinished Business": "todo_density"
+    },
+    "detector_id_by_evidence": {
+      "1× datetime.now()": "direct_date",
+      "each call observes wall time at runtime — a test cannot pin a fixed moment without patching the module": "direct_date",
+      "1 of 1 return a naive datetime (no tz= argument) — comparing one against an aware datetime raises TypeError": "direct_date",
+      "naive at lines: 20": "direct_date",
+      "181.8 markers per 1k LOC (threshold 10)": "todo_density"
+    }
+  },
+  "structural_score": {
+    "passed": 4,
+    "failed": 0,
+    "details": [
+      {
+        "check": "referenced_findings",
+        "expected": "direct_date",
+        "observed": "direct_date",
+        "passed": true
+      },
+      {
+        "check": "referenced_findings",
+        "expected": "todo_density",
+        "observed": "todo_density",
+        "passed": true
+      },
+      {
+        "check": "referenced_files",
+        "expected": "app/pricing.py",
+        "observed": "app/pricing.py",
+        "passed": true
+      },
+      {
+        "check": "expected_priority",
+        "expected": "direct_date",
+        "observed": "direct_date",
+        "passed": true
+      }
+    ]
+  }
+}

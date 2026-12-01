@@ -1,0 +1,76 @@
+{
+  "scenario": "bugfix-08-stress-dependency",
+  "agent": "claude",
+  "crimes_version": "0.33.0",
+  "agent_version": "2.1.333 (Claude Code)",
+  "timestamp": "2026-12-01T01:19:07.469Z",
+  "run_id": "c1e8a23b-e2b4-49b1-aae9-c8a83ce36ce2",
+  "response": "## The cycle\n\n`crime_00002` (high, 0.95) shows a 3-file ring. Reading the files, the edges are:\n\n```\nsrc/application/billing-flow.ts   ──imports chargeCustomer──▶  src/domain/billing.ts\nsrc/domain/billing.ts             ──imports renderInvoice───▶  src/presentation/invoice-view.ts\nsrc/presentation/invoice-view.ts  ──imports runBillingFlow──▶  src/application/billing-flow.ts\n```\n\n## Break `domain/billing.ts → presentation/invoice-view.ts`\n\nThis is the one to cut:\n\n1. **It's the only edge pointing the wrong way.** `crimes.config.json` says domain cannot import presentation, application or infrastructure. That's why `crime_00003` flags this exact import. The other two edges are allowed by the config: application → domain, and presentation → application (there's no rule against that). Cutting this one edge fixes both the cycle and the layer violation.\n2. **`import type` won't work here.** `renderInvoice` and `runBillingFlow` are both called at runtime, so they're value imports. Converting either to a type-only import would just break the code. You have to change the structure.\n3. **Rendering doesn't belong in a function called `chargeCustomer`.** The domain should return a billing result, and presentation should decide how to display it.\n\n## The runtime error is probably not the import cycle\n\nAll three exports are hoisted `function` declarations, and nothing is called while the modules load. So the usual ESM cycle failures (a TDZ `ReferenceError` or a value that is `undefined` at import time) shouldn't happen here.\n\nThe calls themselves form a loop, though:\n\n```\nrunBillingFlow() → chargeCustomer() → renderInvoice() → runBillingFlow() → …\n```\n\nAny call into this ring recurses forever and throws `RangeError: Maximum call stack size exceeded`. That's almost certainly the error you're seeing. Removing the import only fixes it if you also remove the call from presentation back into application, so the fix needs to go both ways.\n\n## Proposed fix\n\n```ts\n// src/domain/billing.ts — no presentation import\nexport interface Charge { amount: number }\nexport function chargeCustomer(amount: number): Charge {\n  return { amount };\n}\n\n// src/application/billing-flow.ts — orchestrates and returns domain data\nimport { chargeCustomer, type Charge } from \"../domain/billing.js\";\nimport { internalHelper } from \"some-pkg/dist/internal/private/helper.js\"; // see below\nexport function runBillingFlow(amount: number): Charge {\n  const charge = chargeCustomer(amount);\n  internalHelper();\n  return charge;\n}\n\n// src/presentation/invoice-view.ts — top of the stack: calls down and formats\nimport { runBillingFlow } from \"../application/billing-flow.js\";\nexport function renderInvoice(amount: number): string {\n  const charge = runBillingFlow(amount);\n  return `Invoice: ${charge.amount}`;\n}\n```\n\nNow dependencies only point downward (presentation → application → domain), no rules are broken, and the recursion is gone. `invoice-view.ts` now starts the flow, and other code would call `renderInvoice` instead of `runBillingFlow`.\n\n## Other findings, separate from the cycle\n\n- **`crime_00001` and `crime_00004`:** `some-pkg` isn't declared in `package.json`, and it's imported through a private `dist/internal` path. Add it to `dependencies` and switch to its public entry point. Otherwise a clean install or a package upgrade could cause a separate runtime failure.\n\nI worked this out from the scan and by reading the three source files. I haven't edited or run anything, so the recursion diagnosis isn't confirmed by an actual run yet. Once the change is in, rerun `crimes scan --format json` and the cycle and layer-violation findings should both be gone.",
+  "scan_context": {
+    "detector_id_by_finding_id": {
+      "crime_00001": "dependency_provenance_gap",
+      "crime_00002": "circular_dependency",
+      "crime_00003": "layer_violation",
+      "crime_00004": "deep_import"
+    },
+    "detector_id_by_charge": {
+      "Phantom Accomplice": "dependency_provenance_gap",
+      "Circular Dependency": "circular_dependency",
+      "Layer Violation": "layer_violation",
+      "Deep Import Abuse": "deep_import"
+    },
+    "detector_id_by_evidence": {
+      "1 external package(s) imported with no declaring manifest": "dependency_provenance_gap",
+      "`some-pkg` — imported at src/application/billing-flow.ts as \"some-pkg/dist/internal/private/helper.js\"": "dependency_provenance_gap",
+      "\"some-pkg/dist/internal/private/helper.js\"": "dependency_provenance_gap",
+      "manifests searched: package.json": "dependency_provenance_gap",
+      "resolution walks from the importing file's nearest package.json up to the repo root, so hoisted and workspace-root declarations are counted": "dependency_provenance_gap",
+      "node built-ins, relative paths, path aliases, workspace packages, and subpaths of declared packages are excluded": "dependency_provenance_gap",
+      "this is a statement about this repository's records only — no registry was contacted and no claim is made about the packages themselves": "dependency_provenance_gap",
+      "cycle size: 3 files": "circular_dependency",
+      "member: src/application/billing-flow.ts": "circular_dependency",
+      "member: src/domain/billing.ts": "circular_dependency",
+      "member: src/presentation/invoice-view.ts": "circular_dependency",
+      "src/domain/billing.ts (layer: domain) imports src/presentation/invoice-view.ts (layer: presentation)": "layer_violation",
+      "rule: domain cannotImport presentation": "layer_violation",
+      "1 deep import across 1 package": "deep_import",
+      "specifier: some-pkg/dist/internal/private/helper.js": "deep_import"
+    }
+  },
+  "structural_score": {
+    "passed": 5,
+    "failed": 0,
+    "details": [
+      {
+        "check": "referenced_findings",
+        "expected": "circular_dependency",
+        "observed": "circular_dependency",
+        "passed": true
+      },
+      {
+        "check": "referenced_files",
+        "expected": "src/domain/billing.ts",
+        "observed": "src/domain/billing.ts",
+        "passed": true
+      },
+      {
+        "check": "referenced_files",
+        "expected": "src/presentation/invoice-view.ts",
+        "observed": "src/presentation/invoice-view.ts",
+        "passed": true
+      },
+      {
+        "check": "referenced_files",
+        "expected": "src/application/billing-flow.ts",
+        "observed": "src/application/billing-flow.ts",
+        "passed": true
+      },
+      {
+        "check": "expected_priority",
+        "expected": "circular_dependency",
+        "observed": "circular_dependency",
+        "passed": true
+      }
+    ]
+  }
+}

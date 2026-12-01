@@ -1,0 +1,84 @@
+{
+  "scenario": "refactor-11-py-god-function",
+  "agent": "claude",
+  "crimes_version": "0.33.0",
+  "agent_version": "2.1.333 (Claude Code)",
+  "timestamp": "2026-12-01T01:29:48.275Z",
+  "run_id": "7f6da866-ace0-40e5-940d-37abebd65ef8",
+  "response": "**The riskiest function is `build_invoice` in `domain/invoicing.py:15-75`.**\n\nI didn't run `crimes scan` again. I used the JSON you provided and read the fixture source to check it.\n\n## Why `build_invoice`\n\nBy score it isn't the top finding. Its `large_function` result has an `agent_risk` of only 0.11, while the clock and blocking-I/O findings sit around 0.44–0.47. But three of the eight findings land inside this one function body, and it sits where those problems meet:\n\n| Finding | How it shows up in `build_invoice` |\n|---|---|\n| crime_00006 God Function | 61 lines, nests 5 levels deep, takes 5 positional parameters |\n| crime_00001 / 00002 clock reads | Reads the clock at lines 20, 21 and 53: two local, one UTC, all naive |\n| crime_00005 import cycle | It calls `format_money` (line 72), and that import is what creates the `domain.invoicing` ↔ `api.rendering` cycle |\n\n## What makes it risky, apart from its length\n\n1. **Two different clocks end up in one return value.** `issued_at` comes from `datetime.now()` (local time) and `period_start` from `datetime.utcnow()` (UTC). Both are naive, so nothing in the code tells them apart. On a CI runner set to UTC they agree; in production they differ by the host's offset. An agent that \"tidies up\" by switching one of them to `utcnow()` will see the tests stay green and still change how invoices behave.\n\n2. **The coupon check can crash in two ways.** Line 53 compares `coupon.get(\"expires_at\") < datetime.now()`. If `expires_at` is missing, that's `None < datetime`, which raises `TypeError`. If someone makes `expires_at` timezone-aware, which is exactly the fix the scan suggests, comparing it with a naive `now()` also raises `TypeError`. So fixing the timezone problem in one place breaks this line unless both sides change together.\n\n3. **Its only caller never runs most of it.** `api/routes.py:26` passes `line_items=[]` and `coupon=None`. The subscription pricing, usage cap and coupon code never run in the app, and there are no test files in the repo. An agent can break any of those branches and nothing will notice.\n\n4. **Some rules live only as hidden conditions:**\n   - Any line item with `quantity <= 0` is skipped (line 29), including usage items, even though they're priced by `units` and not `quantity`.\n   - Subscription items ignore `quantity` entirely.\n   - The prepaid-annual 15% discount is a magic `0.85`.\n   - A stackable `bonus` is added after the `min(value, subtotal)` cap, so the discount can exceed the subtotal and produce a negative total.\n\n   An agent can't tell whether these are intended, so it can't refactor safely without pinning them down first.\n\n5. **The import cycle makes moving code dangerous.** `api/rendering.py` imports `LINE_ITEM_CAP` from this module, and this module imports `format_money` from there. If an agent moves a helper or reorders imports, it can trigger an `ImportError` that depends on which module loads first, so it may pass under pytest and fail under the real server.\n\n6. **`options` is a loose dict.** The route passes `{\"rates\": rates}`, but `format_money` only reads `options[\"locale\"]`. The rates file is read on every request (blocking the event loop, per crime_00003) and then ignored. Nothing documents what `options` should contain.\n\n## Refactor plan\n\nEach step should be its own commit and keep behaviour identical unless the step says otherwise.\n\n**Step 0: Pin current behaviour before changing anything.** Write characterisation tests, `tests/test_build_invoice.py`, with a fixed clock (`freezegun`, or patch `domain.invoicing.datetime`). Cover:\n- subscription: monthly, annual, and annual prepaid\n- usage below and above `LINE_ITEM_CAP`, checking the warning text\n- a flat item, and a skipped item with `quantity <= 0`\n- coupons: percent, fixed, fixed larger than the subtotal, stackable with a bonus, and expired\n- record today's behaviour as is, including `None` `expires_at` raising `TypeError` and the bonus driving the total negative. Mark these as \"known behaviour\", not \"endorsed\".\n\n**Step 1: Break the import cycle.** Move `LINE_ITEM_CAP` into a leaf module, `domain/constants.py`, and have `api/rendering.py` import it from there. Then stop calling `format_money` from the domain layer: drop `display_total` from `build_invoice` and add it in the route, or move `format_money` to a leaf `money.py`. Use a leaf module, not an import inside the function, as the scan's own advice says.\n\n**Step 2: Inject the clock.**\n```python\ndef build_invoice(customer, line_items, coupon, region, options, *, now: Callable[[], datetime]):\n```\nRead the clock once (`t = now()`) and use that single value for `issued_at`, `period_start` and the coupon check. Give the route a default of `lambda: datetime.now(timezone.utc)`. This is the one deliberate behaviour change: `issued_at` and `period_start` become the same aware UTC instant. Call it out in the commit and update the Step 0 tests. Fix `summarise` (line 79) the same way, or its comparison will raise once `issued_at` is aware.\n\n**Step 3: Pull out pure helpers that don't read the clock.**\n- `price_line_item(item) -> tuple[float, str | None]`: one function per kind (`_price_subscription`, `_price_usage`, `_price_flat`), chosen from a dict. Name the magic number `PREPAID_ANNUAL_RATE = 0.85`. This removes the 5-level nesting.\n- `is_billable(item) -> bool`: the `quantity <= 0` rule, written down in one place.\n- `coupon_discount(coupon, subtotal, at: datetime) -> float`: early returns for no coupon or an expired one. Handle a missing `expires_at` explicitly, either as \"never expires\" or by raising `ValueError`; ask the owner which. Clamp the result to `subtotal` after adding the bonus, but only once the owner confirms negative totals are a bug.\n\n**Step 4: Keep the orchestrator thin.** `build_invoice` filters the items, prices each one, sums them, applies the discount, calls `apply_vat`, and builds the result. That should be about 15 lines with one level of nesting.\n\n**Step 5: Type the inputs.** Use `TypedDict`s or dataclasses for `LineItem` and `Coupon` instead of `.get()` with silent defaults, and replace `options` with an explicit `locale: str` once it's settled whether the route really needs `rates`.\n\n**Leave for separate changes:** the blocking calls in `routes.py` (crime_00003/00004) and the deep `vat_bands` imports (00007/00008). They aren't inside this function, and mixing them in would make the refactor harder to review.\n\n**Done when:** the Step 0 tests pass, with only the Step 2 changes intended; a re-run of `crimes scan` no longer reports crime_00001, 00002, 00005 or 00006; and `python -c \"import api.rendering\"` and `python -c \"import domain.invoicing\"` both succeed in a fresh interpreter.",
+  "scan_context": {
+    "detector_id_by_finding_id": {
+      "crime_00001": "mixed_utc_local_methods",
+      "crime_00002": "direct_date",
+      "crime_00003": "sync_io_in_hotpath",
+      "crime_00004": "sync_io_in_hotpath",
+      "crime_00005": "circular_dependency",
+      "crime_00006": "large_function",
+      "crime_00007": "deep_import",
+      "crime_00008": "deep_import"
+    },
+    "detector_id_by_charge": {
+      "Two Clocks, One Module": "mixed_utc_local_methods",
+      "Temporal Recklessness": "direct_date",
+      "Blocking the Hot Path": "sync_io_in_hotpath",
+      "Circular Dependency": "circular_dependency",
+      "God Function": "large_function",
+      "Deep Import": "deep_import"
+    },
+    "detector_id_by_evidence": {
+      "UTC-naive reads: datetime.utcnow() line 21": "mixed_utc_local_methods",
+      "local-naive reads: datetime.now() line 20, datetime.now() line 53, datetime.now() line 79": "mixed_utc_local_methods",
+      "both families return naive datetimes — the type system cannot tell them apart": "mixed_utc_local_methods",
+      "a UTC-configured CI runner makes the two agree, so tests pass and production drifts": "mixed_utc_local_methods",
+      "3× datetime.now(), 1× datetime.utcnow()": "direct_date",
+      "each call observes wall time at runtime — a test cannot pin a fixed moment without patching the module": "direct_date",
+      "4 of 4 return a naive datetime (no tz= argument) — comparing one against an aware datetime raises TypeError": "direct_date",
+      "naive at lines: 20, 21, 53, 79": "direct_date",
+      "1× utcnow() — deprecated since Python 3.12; returns naive UTC, which reads as local time to every downstream comparison": "direct_date",
+      "2 blocking calls: requests.get() line 21, open() line 23": "sync_io_in_hotpath",
+      "all inside get_invoice (shape \"route_handler\", lines 18–26)": "sync_io_in_hotpath",
+      "\"route_handler\"": "sync_io_in_hotpath",
+      "at least one call sits inside an `async def` — a blocking call there stalls the event loop for every concurrent request, not just this one": "sync_io_in_hotpath",
+      "families: file, network": "sync_io_in_hotpath",
+      "2 blocking calls: subprocess.run() line 31, time.sleep() line 32": "sync_io_in_hotpath",
+      "all inside export_invoice (shape \"route_handler\", lines 30–33)": "sync_io_in_hotpath",
+      "families: sleep, subprocess": "sync_io_in_hotpath",
+      "cycle size: 2 modules": "circular_dependency",
+      "member: api/rendering.py": "circular_dependency",
+      "member: domain/invoicing.py": "circular_dependency",
+      "Python executes a module top-to-bottom on first import, so a module in a cycle can be observed half-initialised": "circular_dependency",
+      "whichever module is imported first decides whether this raises — so it can pass under pytest and fail under a production server": "circular_dependency",
+      "61 lines (threshold 50 for shape \"domain\")": "large_function",
+      "nesting depth 5": "large_function",
+      "5 parameters": "large_function",
+      "nesting reaches 5 levels — each level is a branch a reader has to keep on the stack": "large_function",
+      "from tax.rules.regional.eu.vat_bands import STANDARD_BAND — depth 5, line 8": "deep_import",
+      "threshold: depth > 4, or 3+ leading dots": "deep_import",
+      "from tax.rules.regional.eu.vat_bands import BANDS — depth 5, line 3": "deep_import"
+    }
+  },
+  "structural_score": {
+    "passed": 3,
+    "failed": 0,
+    "details": [
+      {
+        "check": "referenced_findings",
+        "expected": "large_function",
+        "observed": "large_function",
+        "passed": true
+      },
+      {
+        "check": "referenced_files",
+        "expected": "domain/invoicing.py",
+        "observed": "domain/invoicing.py",
+        "passed": true
+      },
+      {
+        "check": "expected_priority",
+        "expected": "large_function",
+        "observed": "large_function",
+        "passed": true
+      }
+    ]
+  }
+}

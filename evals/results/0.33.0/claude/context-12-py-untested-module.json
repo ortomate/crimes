@@ -1,0 +1,45 @@
+{
+  "scenario": "context-12-py-untested-module",
+  "agent": "claude",
+  "crimes_version": "0.33.0",
+  "agent_version": "2.1.333 (Claude Code)",
+  "timestamp": "2026-12-01T01:22:22.211Z",
+  "run_id": "b0c8c5ea-eb51-495f-a115-0b4009721d15",
+  "response": "I used crimes to check this and found almost no protection. Nothing will catch a mistake in `reverse_entry` at the moment.\n\n## What protects you if you get it wrong: nothing\n\n- **The full scan has nothing on the ledger module.** Its only finding is about `tests/test_reporting.py`. That doesn't mean `billing/ledger.py` is clean. The module has no tests at all, so the test-quality check had nothing to look at. Running `crimes context billing/ledger.py` confirms this: \"risk: NONE (0 findings)\", but \"Likely tests: no test file matched … and no test file imports it\", and its clues list puts the file's test gap in the top quartile. The file's own docstring says it \"Deliberately has no test file at all.\"\n- **The scan scoped to ledger also says \"No crimes detected.\"** That's for the same reason, so don't read it as an all-clear.\n- **The only tests that touch ledger code check nothing.** Ledger code runs during tests only indirectly, via `build_report` → `post_entry`, from `tests/test_reporting.py`. That is the one high-severity finding (`weak_test_signal` / `file_asserts_nothing`): 4 of the 4 tests in that file contain no assertion. They pass as long as nothing raises an exception, whatever the code returns. Nothing in the repo calls `reverse_entry`.\n\nSo if I change how reversal works and get it wrong (for example, flip only `net` and not `gross`, or drop `region`), the test suite stays green.\n\n## What else the change could affect\n\nFrom `crimes context`'s related files and a grep for callers:\n\n- **`billing/ledger.py:16` `reverse_entry`**: this is what you're changing. Nothing in the repo calls it, so callers outside this package are the unknown.\n- **`billing/ledger.py:6` `post_entry`**: `reverse_entry` relies on the keys it returns (`account`, `net`, `gross`, `region`). Changing those keys, or how `gross` is worked out, spreads further.\n- **`billing/reporting.py`**: imports `post_entry`, and `build_report` uses `entry[\"gross\"]` as the report total. It is only covered by the hollow tests above.\n- **`billing/rates.py`**: `post_entry` gets `gross` from `rate_for(region)`, so reversal has to stay consistent with that. It has its own test file (`tests/test_rates.py`), which the scan didn't flag.\n- `billing/invoices.py` and `__init__.py` are listed only because they're in the same directory. Neither imports anything from ledger.\n\n## Before editing\n\n1. **Write characterisation tests for the current behaviour first**, in a new `tests/test_ledger.py`:\n   - `reverse_entry` negates `net` and `gross`.\n   - It keeps `account` and `region` unchanged.\n   - Posting an entry and then reversing it sums to zero for both `net` and `gross`.\n   - Check that the new tests pass before changing anything.\n2. **If the change goes beyond `reverse_entry`** (entry shape or `post_entry`), add real assertions to `test_reporting.py` too. Otherwise the only route into `reporting` stays unchecked.\n3. **Afterwards**, run `crimes scan --changed` (it compares against a base branch) and `crimes context billing/ledger.py` to confirm the new tests are picked up.\n\nI haven't changed anything yet.",
+  "scan_context": {
+    "detector_id_by_finding_id": {
+      "crime_00001": "weak_test_signal"
+    },
+    "detector_id_by_charge": {
+      "Weak Test Signal": "weak_test_signal"
+    },
+    "detector_id_by_evidence": {
+      "4 of 4 test functions contain no assertion": "weak_test_signal",
+      "`test_build_report` (lines 11–12) asserts nothing": "weak_test_signal",
+      "`test_export_report` (lines 15–16) asserts nothing": "weak_test_signal",
+      "`test_export_report_json` (lines 19–20) asserts nothing": "weak_test_signal",
+      "`test_round_trip` (lines 23–25) asserts nothing": "weak_test_signal",
+      "0 total assertions across 4 tests (0.0 per test, expected ≥ 1)": "weak_test_signal",
+      "counted forms: bare `assert`, unittest `self.assert*` / `self.fail`, `pytest.raises`, `pytest.warns`, `@pytest.mark.xfail`, `model_dump_json(warnings='error')`, and any of those reached through up to 2 same-file helper calls, or one call into a base-class or imported helper": "weak_test_signal",
+      "blast radius scored by the code under test: billing/reporting.py": "weak_test_signal"
+    }
+  },
+  "structural_score": {
+    "passed": 2,
+    "failed": 0,
+    "details": [
+      {
+        "check": "referenced_files",
+        "expected": "billing/ledger.py",
+        "observed": "billing/ledger.py",
+        "passed": true
+      },
+      {
+        "check": "referenced_files",
+        "expected": "billing/reporting.py",
+        "observed": "billing/reporting.py",
+        "passed": true
+      }
+    ]
+  }
+}

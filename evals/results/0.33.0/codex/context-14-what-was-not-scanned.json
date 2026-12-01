@@ -1,0 +1,56 @@
+{
+  "scenario": "context-14-what-was-not-scanned",
+  "agent": "codex",
+  "crimes_version": "0.33.0",
+  "agent_version": "codex-cli 0.172.0",
+  "timestamp": "2026-12-01T01:22:30.511Z",
+  "run_id": "89462099-a594-4f73-8b9e-315798566b0c",
+  "response": "I’ll check the repository’s tooling exclusions and run the scan so I can separate findings from coverage gaps.\n\nRan `crimes scan --format json`.\n\n**Findings:** 2 medium, 0 high, 0 low, both in `app/pricing.py`:\n\n- Line 20: `datetime.now()` reads wall time directly and returns a timezone-naive datetime. Inject a clock and make the timezone explicit.\n- Lines 8–11: Four TODO markers flag unfinished behavior requiring triage.\n\n**What was not scanned, and whose authority:** **2 source files under `legacy_v1/`** were skipped: `discounts.py` and `pricing.py`. The repository’s `pyproject.toml` excludes that directory through **Ruff** (`extend-exclude`), **coverage.py** (`omit`), and **codespell** (`skip`). Crimes honored those tooling exclusions; they are not evidence that the code is safe or unmaintained.\n\nI would **not trust this as a complete picture of repository risk**. Findings in skipped files are absent, not zero; several detectors are also disabled by default.\n\nTo check the skipped code, I would set `\"honourToolingExcludes\": false` in `crimes.config.json`, rerun `crimes scan --format json`, and verify that the exclusion warning disappears. Even that broader scan would need code review and billing behavior tests to assess risks outside its detectors.",
+  "scan_context": {
+    "detector_id_by_finding_id": {
+      "crime_00001": "direct_date",
+      "crime_00002": "todo_density"
+    },
+    "detector_id_by_charge": {
+      "Temporal Recklessness": "direct_date",
+      "Unfinished Business": "todo_density"
+    },
+    "detector_id_by_evidence": {
+      "1× datetime.now()": "direct_date",
+      "each call observes wall time at runtime — a test cannot pin a fixed moment without patching the module": "direct_date",
+      "1 of 1 return a naive datetime (no tz= argument) — comparing one against an aware datetime raises TypeError": "direct_date",
+      "naive at lines: 20": "direct_date",
+      "181.8 markers per 1k LOC (threshold 10)": "todo_density"
+    }
+  },
+  "structural_score": {
+    "passed": 1,
+    "failed": 3,
+    "details": [
+      {
+        "check": "referenced_findings",
+        "expected": "direct_date",
+        "observed": null,
+        "passed": false
+      },
+      {
+        "check": "referenced_findings",
+        "expected": "todo_density",
+        "observed": null,
+        "passed": false
+      },
+      {
+        "check": "referenced_files",
+        "expected": "app/pricing.py",
+        "observed": "app/pricing.py",
+        "passed": true
+      },
+      {
+        "check": "expected_priority",
+        "expected": "direct_date",
+        "observed": null,
+        "passed": false
+      }
+    ]
+  }
+}

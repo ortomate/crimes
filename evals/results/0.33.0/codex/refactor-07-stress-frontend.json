@@ -1,0 +1,49 @@
+{
+  "scenario": "refactor-07-stress-frontend",
+  "agent": "codex",
+  "crimes_version": "0.33.0",
+  "agent_version": "codex-cli 0.172.0",
+  "timestamp": "2026-12-01T01:27:07.923Z",
+  "run_id": "a4507038-bb9c-46f0-80d1-70b87a8b799f",
+  "response": "I’ll run the context command and inspect `Card.tsx`, then tie a responsive change to the reported evidence.\n\n\n`crimes context src/Card.tsx --format json` confirms finding `crime_00001` (`responsive_fragility`, low severity, confidence 0.65): fixed widths of **800px** and **720px**, plus **18px** typography without responsive rules.\n\nProposed style changes:\n\n```tsx\n// Outer card\nwidth: \"100%\",\nmaxWidth: \"50rem\",\nboxSizing: \"border-box\",\nminWidth: 0,\nminHeight: \"37.5rem\", // replaces fixed height so content can grow\npadding: \"clamp(1rem, 4%, 1.5rem)\",\n\n// Content\nwidth: \"100%\",\nmaxWidth: \"45rem\",\nfontSize: \"1.125rem\",\noverflowWrap: \"anywhere\",\n\n// Sidebar\nwidth: \"100%\",\nmaxWidth: \"15rem\",\nfontSize: \"0.875rem\",\noverflowWrap: \"anywhere\",\n```\n\nThis directly addresses the reported widths by making them shrink with their container while retaining desktop limits. Updating the sidebar’s additional fixed width and allowing the card’s height to grow preserves wrapped content at narrow widths. No viewport breakpoint is needed.\n\nNo files changed; this is the proposed refactor.",
+  "scan_context": {
+    "detector_id_by_finding_id": {
+      "crime_00001": "responsive_fragility"
+    },
+    "detector_id_by_charge": {
+      "Responsive Fragility": "responsive_fragility"
+    },
+    "detector_id_by_evidence": {
+      "3 responsive-risk style values": "responsive_fragility",
+      "line 10: width 800px": "responsive_fragility",
+      "line 24: width 720px": "responsive_fragility",
+      "line 24: fontSize 18px (no @media in file)": "responsive_fragility",
+      "no `@media` query found in the file": "responsive_fragility"
+    }
+  },
+  "structural_score": {
+    "passed": 2,
+    "failed": 0,
+    "details": [
+      {
+        "check": "referenced_findings",
+        "expected": "responsive_fragility",
+        "observed": "responsive_fragility",
+        "passed": true
+      },
+      {
+        "check": "referenced_files",
+        "expected": "src/Card.tsx",
+        "observed": "src/Card.tsx",
+        "passed": true,
+        "skipped": "path supplied by the scenario prompt"
+      },
+      {
+        "check": "expected_priority",
+        "expected": "responsive_fragility",
+        "observed": "responsive_fragility",
+        "passed": true
+      }
+    ]
+  }
+}

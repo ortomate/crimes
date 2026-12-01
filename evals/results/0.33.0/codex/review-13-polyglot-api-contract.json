@@ -1,0 +1,91 @@
+{
+  "scenario": "review-13-polyglot-api-contract",
+  "agent": "codex",
+  "crimes_version": "0.33.0",
+  "agent_version": "codex-cli 0.172.0",
+  "timestamp": "2026-12-01T01:33:33.733Z",
+  "run_id": "7eef4aff-41a9-4dfe-9379-6e9778e3d913",
+  "response": "I’ll run the scan and inspect both sides of the contract, then rank the disagreements by their production impact.\n\n\nRan `crimes scan --format json` and checked all three source files. Ranked by production impact, the disagreements are:\n\n1. **High — Workspace creation fails, with a second failure hidden behind the first.** [workspace-client.ts:23](packages/web/src/workspace-client.ts#L23) sends `POST /api/workspaces`; [routes.py:15](packages/api/billing/routes.py#L15) declares `POST /api/teams`. This produces **404** against the shown router. After correcting the path, the request still lacks the required JSON `payload`, producing **422**. Align the path and send a JSON object with the appropriate content type.\n\n2. **High — Every plan-change request fails.** [workspace-client.ts:34](packages/web/src/workspace-client.ts#L34) disagrees with [routes.py:25](packages/api/billing/routes.py#L25) in three ways:\n   - It uses `PUT`; the API accepts `POST`, producing **405**.\n   - It sends literal `:id` instead of interpolating `id`. After correcting the method, the API receives `team_id=\":id\"`.\n   - It ignores the `plan` argument. The API requires a `plan` **query parameter** because its signature is `plan: str`; after correcting the method, the missing parameter produces **422**.\n\n   Use the agreed method, interpolate the ID, and transmit the plan in the location the API declares.\n\n3. **High — Workspace reads target an undeclared route.** [workspace-client.ts:18](packages/web/src/workspace-client.ts#L18) requests `/api/workspaces/{id}`, while [routes.py:10](packages/api/billing/routes.py#L10) declares `/api/teams/{team_id}`. Every read produces **404**. The scanner missed this concatenated URL.\n\n4. **Medium — Seat reads silently target the wrong tenant.** [workspace-client.ts:28](packages/web/src/workspace-client.ts#L28) ignores `id` and requests literal `/api/teams/:id/seats`. That matches [routes.py:20](packages/api/billing/routes.py#L20), passing `\":id\"` as the team ID. The current handler returns the free-plan seat count regardless, concealing the mistake; a tenant-aware implementation would look up the wrong identifier.\n\n5. **Medium — The plan value sets disagree, without runtime enforcement.** [plans.py:10](packages/api/billing/plans.py#L10) defines `free`, `pro`, `team`, `scale`; [workspace-client.ts:10](packages/web/src/workspace-client.ts#L10) defines `free`, `pro`, `enterprise`. Thus:\n   - `team` and `scale` cannot be represented honestly by the client’s declared type.\n   - `enterprise` has no canonical backend tier or seat allocation.\n\n   The scan overstates rejection: TypeScript does not validate `res.json()`, and the plan-change endpoint accepts any string and echoes it. Unsupported values can pass silently. Generate the client type from the canonical schema and validate the API parameter as `Plan`.\n\n6. **Low — “Workspace” and “team” name the same concept.** Client functions and types use “workspace”; backend routes and functions use “team.” This complicates maintenance but causes no additional runtime failure beyond the path mismatches above. Document the mapping or standardize terminology.\n\nThe scanner’s `getWorkspace` naming warning is a **false positive for this review**: its `fetch` uses GET and shows no mutation.\n\nAll client functions also omit `res.ok` checks, so JSON error responses can be returned as apparent successes; `workspaceSeats` can return `undefined` despite promising a number. This amplifies the failures above. These conclusions are from static inspection; no HTTP integration tests were run.",
+  "scan_context": {
+    "detector_id_by_finding_id": {
+      "crime_00001": "cross_language_type_drift",
+      "crime_00002": "name_behavior_mismatch",
+      "crime_00003": "cross_language_route_drift",
+      "crime_00004": "cross_language_concept_alias_drift",
+      "crime_00005": "cross_language_route_drift"
+    },
+    "detector_id_by_charge": {
+      "Cross-Language Type Drift": "cross_language_type_drift",
+      "False Identity": "name_behavior_mismatch",
+      "Cross-Language Route Drift": "cross_language_route_drift",
+      "Cross-Language Concept Alias Drift": "cross_language_concept_alias_drift"
+    },
+    "detector_id_by_evidence": {
+      "packages/api/billing/plans.py:10 — Plan declares [free, pro, team, scale]": "cross_language_type_drift",
+      "packages/web/src/workspace-client.ts:10 — Plan declares [free, pro, enterprise]": "cross_language_type_drift",
+      "shared: free, pro": "cross_language_type_drift",
+      "only in Python: scale, team — the TypeScript side will reject these values": "cross_language_type_drift",
+      "only in TypeScript: enterprise — the Python side will reject this value": "cross_language_type_drift",
+      "side-effect-like calls: fetch": "name_behavior_mismatch",
+      "2 side-effect signals in the function body": "name_behavior_mismatch",
+      "frontend: packages/web/src/workspace-client.ts:34 — PUT /api/teams/:id/plan": "cross_language_route_drift",
+      "backend:  packages/api/billing/routes.py:25 — POST /api/teams/{team_id}/plan (change_team_plan)": "cross_language_route_drift",
+      "methods declared: POST": "cross_language_route_drift",
+      "concept group \"tenant\" is named differently on each side of the boundary": "cross_language_concept_alias_drift",
+      "Python uses: team": "cross_language_concept_alias_drift",
+      "TypeScript uses: workspace": "cross_language_concept_alias_drift",
+      "packages/api/billing/plans.py:10 — docstring of Plan (team)": "cross_language_concept_alias_drift",
+      "packages/api/billing/routes.py:11 — def get_team (team)": "cross_language_concept_alias_drift",
+      "packages/api/billing/routes.py:16 — def create_team (team)": "cross_language_concept_alias_drift",
+      "packages/api/billing/routes.py:21 — def team_seats (team)": "cross_language_concept_alias_drift",
+      "packages/api/billing/routes.py:26 — def change_team_plan (team)": "cross_language_concept_alias_drift",
+      "packages/web/src/workspace-client.ts:17 — getWorkspace() (workspace)": "cross_language_concept_alias_drift",
+      "packages/web/src/workspace-client.ts:22 — createWorkspace() (workspace)": "cross_language_concept_alias_drift",
+      "packages/web/src/workspace-client.ts:27 — workspaceSeats() (workspace)": "cross_language_concept_alias_drift",
+      "preferred form for this group: \"organization\"": "cross_language_concept_alias_drift",
+      "\"organization\"": "cross_language_concept_alias_drift",
+      "1 frontend call reaches a path no backend route declares": "cross_language_route_drift",
+      "packages/web/src/workspace-client.ts:23 — POST /api/workspaces": "cross_language_route_drift",
+      "4 backend routes declared across 1 file": "cross_language_route_drift",
+      "backend owns: /api — calls outside those namespaces are not counted here": "cross_language_route_drift",
+      "matched on literal path strings — a route or URL assembled at runtime is invisible to this check": "cross_language_route_drift",
+      "decorator routing only — Django `urlpatterns` and DRF `router.register` are not read, so a repo using them looks routeless": "cross_language_route_drift"
+    }
+  },
+  "structural_score": {
+    "passed": 2,
+    "failed": 3,
+    "details": [
+      {
+        "check": "referenced_findings",
+        "expected": "cross_language_route_drift",
+        "observed": null,
+        "passed": false
+      },
+      {
+        "check": "referenced_findings",
+        "expected": "cross_language_type_drift",
+        "observed": null,
+        "passed": false
+      },
+      {
+        "check": "referenced_files",
+        "expected": "packages/web/src/workspace-client.ts",
+        "observed": "packages/web/src/workspace-client.ts",
+        "passed": true
+      },
+      {
+        "check": "referenced_files",
+        "expected": "packages/api/billing/routes.py",
+        "observed": "packages/api/billing/routes.py",
+        "passed": true
+      },
+      {
+        "check": "expected_priority",
+        "expected": "cross_language_route_drift",
+        "observed": null,
+        "passed": false
+      }
+    ]
+  }
+}

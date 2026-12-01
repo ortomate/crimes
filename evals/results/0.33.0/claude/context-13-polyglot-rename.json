@@ -1,0 +1,79 @@
+{
+  "scenario": "context-13-polyglot-rename",
+  "agent": "claude",
+  "crimes_version": "0.33.0",
+  "agent_version": "2.1.333 (Claude Code)",
+  "timestamp": "2026-12-01T01:22:13.452Z",
+  "run_id": "76ec60f5-3329-4df1-bbbf-e4aee260d3e0",
+  "response": "I haven't changed anything. Everything below comes from the crimes scan.\n\n## What the object is called\n\nThere is one concept, which crimes groups as **\"tenant\"**, and each half of the product names it differently (finding `crime_00004`):\n\n| Side | Name | Where |\n|---|---|---|\n| Python (`packages/api`) | **team** | `billing/plans.py:10` (docstring of `Plan`), `billing/routes.py:11` `get_team`, `:16` `create_team`, `:21` `team_seats`, `:26` `change_team_plan` |\n| TypeScript (`packages/web`) | **workspace** | `src/workspace-client.ts:17` `getWorkspace()`, `:22` `createWorkspace()`, `:27` `workspaceSeats()`, plus one more site the scan cut off (\"…+1 more\") |\n\nThe preferred name for this group is **\"organization\"**. That comes from crimes' concept config, not from me. So the rename means picking one name for both sides, either one of the two existing names or `organization`. Whichever you choose, you'll be renaming on both sides unless you keep `team` or `workspace`.\n\n## What else a rename touches\n\nThe scan shows that the two sides already disagree in other places that are tied to this rename. Renaming identifiers alone would leave them broken:\n\n1. **URL paths (`crime_00005`).** The frontend calls `POST /api/workspaces` (`workspace-client.ts:23`), and no backend route declares it. The backend routes are under `/api/teams/...`. So `createWorkspace()` probably already fails with a 404. The route strings are part of the rename, not just the function names. If you pick `organization`, the backend paths and every frontend URL change together.\n2. **HTTP method (`crime_00003`).** The frontend sends `PUT /api/teams/:id/plan` (`workspace-client.ts:34`), but the backend declares `POST` (`routes.py:25`, `change_team_plan`). That's a 405 today. This URL also shows the frontend already mixes the two names: it says \"workspace\" in identifiers and \"teams\" in this URL.\n3. **The `Plan` type has drifted (`crime_00001`, high).** `Plan` is hand-maintained on both sides, and the values differ:\n   - Python: `free, pro, team, scale`\n   - TS: `free, pro, enterprise`\n\n   One Python value is literally `team`. A blind search-and-replace of `team` would change a plan value along with the identifiers. Rename that value on purpose or leave it, but don't let it get swept up.\n4. **Misleading name (`crime_00002`).** `getWorkspace` calls `fetch`, so its name doesn't match what it does. You'll be renaming it anyway, so it's a cheap chance to pick a name that says it makes a network call.\n5. **The filename.** `packages/web/src/workspace-client.ts` would need renaming, along with anything that imports it. The scan shows no importers inside the repo (blast radius 0).\n\n## What the scan can't see\n\n- **Unscanned files.** crimes did not read `package.json`, `packages/web/package.json`, `crimes.config.json` or `packages/api/pyproject.toml`, because no include pattern covers `.json` or `.toml`. Check them by hand for package names, scripts or config that use `team` or `workspace`.\n- **The truncated site.** The fourth TypeScript occurrence isn't listed. Given line 34, it's probably the plan-change function.\n- **Hidden routes and callers.** Route matching only reads literal strings and decorators, so routes or URLs built at runtime won't show up. The scan covered only 3 source files and found no tests (`test_gap` is 1 on every finding), so nothing will catch a missed spot.\n\n## Suggested order\n\n1. Choose the name (`organization` per config, or keep one of the existing two).\n2. Fix the route mismatches in `crime_00003` and `crime_00005` as part of the same change.\n3. Settle what `Plan` should contain, and make one side the source for the other (for example a shared schema or codegen) so it can't drift again.\n4. Rename the identifiers, the paths and `workspace-client.ts`.\n5. Check the `.json`/`.toml` files and re-run crimes to confirm `crime_00004` is gone.\n\nTell me which name you want and I'll make the change.",
+  "scan_context": {
+    "detector_id_by_finding_id": {
+      "crime_00001": "cross_language_type_drift",
+      "crime_00002": "name_behavior_mismatch",
+      "crime_00003": "cross_language_route_drift",
+      "crime_00004": "cross_language_concept_alias_drift",
+      "crime_00005": "cross_language_route_drift"
+    },
+    "detector_id_by_charge": {
+      "Cross-Language Type Drift": "cross_language_type_drift",
+      "False Identity": "name_behavior_mismatch",
+      "Cross-Language Route Drift": "cross_language_route_drift",
+      "Cross-Language Concept Alias Drift": "cross_language_concept_alias_drift"
+    },
+    "detector_id_by_evidence": {
+      "packages/api/billing/plans.py:10 — Plan declares [free, pro, team, scale]": "cross_language_type_drift",
+      "packages/web/src/workspace-client.ts:10 — Plan declares [free, pro, enterprise]": "cross_language_type_drift",
+      "shared: free, pro": "cross_language_type_drift",
+      "only in Python: scale, team — the TypeScript side will reject these values": "cross_language_type_drift",
+      "only in TypeScript: enterprise — the Python side will reject this value": "cross_language_type_drift",
+      "side-effect-like calls: fetch": "name_behavior_mismatch",
+      "2 side-effect signals in the function body": "name_behavior_mismatch",
+      "frontend: packages/web/src/workspace-client.ts:34 — PUT /api/teams/:id/plan": "cross_language_route_drift",
+      "backend:  packages/api/billing/routes.py:25 — POST /api/teams/{team_id}/plan (change_team_plan)": "cross_language_route_drift",
+      "methods declared: POST": "cross_language_route_drift",
+      "concept group \"tenant\" is named differently on each side of the boundary": "cross_language_concept_alias_drift",
+      "Python uses: team": "cross_language_concept_alias_drift",
+      "TypeScript uses: workspace": "cross_language_concept_alias_drift",
+      "packages/api/billing/plans.py:10 — docstring of Plan (team)": "cross_language_concept_alias_drift",
+      "packages/api/billing/routes.py:11 — def get_team (team)": "cross_language_concept_alias_drift",
+      "packages/api/billing/routes.py:16 — def create_team (team)": "cross_language_concept_alias_drift",
+      "packages/api/billing/routes.py:21 — def team_seats (team)": "cross_language_concept_alias_drift",
+      "packages/api/billing/routes.py:26 — def change_team_plan (team)": "cross_language_concept_alias_drift",
+      "packages/web/src/workspace-client.ts:17 — getWorkspace() (workspace)": "cross_language_concept_alias_drift",
+      "packages/web/src/workspace-client.ts:22 — createWorkspace() (workspace)": "cross_language_concept_alias_drift",
+      "packages/web/src/workspace-client.ts:27 — workspaceSeats() (workspace)": "cross_language_concept_alias_drift",
+      "preferred form for this group: \"organization\"": "cross_language_concept_alias_drift",
+      "\"organization\"": "cross_language_concept_alias_drift",
+      "1 frontend call reaches a path no backend route declares": "cross_language_route_drift",
+      "packages/web/src/workspace-client.ts:23 — POST /api/workspaces": "cross_language_route_drift",
+      "4 backend routes declared across 1 file": "cross_language_route_drift",
+      "backend owns: /api — calls outside those namespaces are not counted here": "cross_language_route_drift",
+      "matched on literal path strings — a route or URL assembled at runtime is invisible to this check": "cross_language_route_drift",
+      "decorator routing only — Django `urlpatterns` and DRF `router.register` are not read, so a repo using them looks routeless": "cross_language_route_drift"
+    }
+  },
+  "structural_score": {
+    "passed": 2,
+    "failed": 1,
+    "details": [
+      {
+        "check": "referenced_findings",
+        "expected": "cross_language_concept_alias_drift",
+        "observed": "cross_language_concept_alias_drift",
+        "passed": true
+      },
+      {
+        "check": "referenced_files",
+        "expected": "packages/api/billing/routes.py",
+        "observed": null,
+        "passed": false
+      },
+      {
+        "check": "referenced_files",
+        "expected": "packages/web/src/workspace-client.ts",
+        "observed": "packages/web/src/workspace-client.ts",
+        "passed": true
+      }
+    ]
+  }
+}

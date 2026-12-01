@@ -1,0 +1,96 @@
+{
+  "scenario": "plan-11-py-import-cycle",
+  "agent": "codex",
+  "crimes_version": "0.33.0",
+  "agent_version": "codex-cli 0.172.0",
+  "timestamp": "2026-12-01T01:25:23.842Z",
+  "run_id": "5c4c29f7-ba24-4826-b995-eeea827db865",
+  "response": "I’ll run the scan first, then inspect the imports and packaging setup to identify what actually blocks extraction.\n\n\nRan `crimes scan --format json`: **8 findings—3 high, 5 medium**. Inspecting the source shows that `tax` already has no imports into `api` or `domain`, so **none of the reported dependencies strictly blocks extracting the existing tax package**.\n\n| Finding | Extraction impact |\n|---|---|\n| **#5: `api.rendering` ↔ `domain.invoicing` cycle** | A real application startup defect, but outside the tax package. It blocks reliable service integration checks, not standalone tax installation. |\n| **#7: rendering imports `STANDARD_BAND` from tax internals** | Cross-package coupling to address during migration. It can work if the layout stays intact, but makes internal layout part of the consumer contract. |\n| **#8: `tax.vat` imports `BANDS` deeply within tax** | Merely untidy: this is an internal dependency within the extraction boundary. Moving the entire `tax` tree preserves it. |\n| **#1–2: mixed clocks and naive datetimes** | Separate correctness/testability issues in invoicing; no tax extraction dependency. |\n| **#3–4: blocking I/O in async routes** | Separate operational defects; no extraction dependency. |\n| **#6: large `build_invoice` function** | Maintainability debt; no extraction blocker. |\n\nThe extraction plan:\n\n1. **Characterize the existing tax behavior.** Add tests for every configured region, unknown-region fallback to zero VAT, and zero/negative amounts. Preserve the current arithmetic and return behavior during the move; changing rounding or numeric types should be a separate change.\n\n2. **Define a small public API.** Export `apply_vat` and the consumer-needed `STANDARD_BAND` from `tax/__init__.py`. Change invoicing to `from tax import apply_vat` and rendering to `from tax import STANDARD_BAND`. Keep `BANDS` internal. Avoid making `tax.vat` import through the root façade, which could introduce an initialization cycle when the root re-exports `apply_vat`.\n\n3. **Create the separately installable distribution.** Move the complete `tax` tree into a dedicated project, preferably under `src/tax/`. Give it its own `pyproject.toml`, explicit build backend, package discovery, version, and Python requirement. The existing root metadata describes `py-service`; it does not establish an independently buildable tax distribution. Include no service modules or FastAPI/requests dependencies.\n\n4. **Break the service cycle before integration sign-off.** Move `LINE_ITEM_CAP` into a leaf domain policy module and have both invoicing and rendering import it. That removes rendering’s import back into invoicing. A deferred import would conceal the cycle rather than resolve it. Keep formatting in the service.\n\n5. **Switch the service to the installed dependency.** Declare the tax distribution dependency and remove the original source copy so local imports cannot mask packaging mistakes.\n\n6. **Verify the boundary.** Build wheel and sdist, install each into a clean environment outside the repository, and run public API tests without the service available. In the service environment, test both import orders for invoicing/rendering in fresh processes and exercise invoice generation. Rerun crimes to confirm the cycle and external deep import are gone.\n\nThe release gates are standalone installation, preserved tax behavior, and successful service integration. Internal import depth and the unrelated clock, I/O, and function-size findings need not delay extraction.",
+  "scan_context": {
+    "detector_id_by_finding_id": {
+      "crime_00001": "mixed_utc_local_methods",
+      "crime_00002": "direct_date",
+      "crime_00003": "sync_io_in_hotpath",
+      "crime_00004": "sync_io_in_hotpath",
+      "crime_00005": "circular_dependency",
+      "crime_00006": "large_function",
+      "crime_00007": "deep_import",
+      "crime_00008": "deep_import"
+    },
+    "detector_id_by_charge": {
+      "Two Clocks, One Module": "mixed_utc_local_methods",
+      "Temporal Recklessness": "direct_date",
+      "Blocking the Hot Path": "sync_io_in_hotpath",
+      "Circular Dependency": "circular_dependency",
+      "God Function": "large_function",
+      "Deep Import": "deep_import"
+    },
+    "detector_id_by_evidence": {
+      "UTC-naive reads: datetime.utcnow() line 21": "mixed_utc_local_methods",
+      "local-naive reads: datetime.now() line 20, datetime.now() line 53, datetime.now() line 79": "mixed_utc_local_methods",
+      "both families return naive datetimes — the type system cannot tell them apart": "mixed_utc_local_methods",
+      "a UTC-configured CI runner makes the two agree, so tests pass and production drifts": "mixed_utc_local_methods",
+      "3× datetime.now(), 1× datetime.utcnow()": "direct_date",
+      "each call observes wall time at runtime — a test cannot pin a fixed moment without patching the module": "direct_date",
+      "4 of 4 return a naive datetime (no tz= argument) — comparing one against an aware datetime raises TypeError": "direct_date",
+      "naive at lines: 20, 21, 53, 79": "direct_date",
+      "1× utcnow() — deprecated since Python 3.12; returns naive UTC, which reads as local time to every downstream comparison": "direct_date",
+      "2 blocking calls: requests.get() line 21, open() line 23": "sync_io_in_hotpath",
+      "all inside get_invoice (shape \"route_handler\", lines 18–26)": "sync_io_in_hotpath",
+      "\"route_handler\"": "sync_io_in_hotpath",
+      "at least one call sits inside an `async def` — a blocking call there stalls the event loop for every concurrent request, not just this one": "sync_io_in_hotpath",
+      "families: file, network": "sync_io_in_hotpath",
+      "2 blocking calls: subprocess.run() line 31, time.sleep() line 32": "sync_io_in_hotpath",
+      "all inside export_invoice (shape \"route_handler\", lines 30–33)": "sync_io_in_hotpath",
+      "families: sleep, subprocess": "sync_io_in_hotpath",
+      "cycle size: 2 modules": "circular_dependency",
+      "member: api/rendering.py": "circular_dependency",
+      "member: domain/invoicing.py": "circular_dependency",
+      "Python executes a module top-to-bottom on first import, so a module in a cycle can be observed half-initialised": "circular_dependency",
+      "whichever module is imported first decides whether this raises — so it can pass under pytest and fail under a production server": "circular_dependency",
+      "61 lines (threshold 50 for shape \"domain\")": "large_function",
+      "nesting depth 5": "large_function",
+      "5 parameters": "large_function",
+      "nesting reaches 5 levels — each level is a branch a reader has to keep on the stack": "large_function",
+      "from tax.rules.regional.eu.vat_bands import STANDARD_BAND — depth 5, line 8": "deep_import",
+      "threshold: depth > 4, or 3+ leading dots": "deep_import",
+      "from tax.rules.regional.eu.vat_bands import BANDS — depth 5, line 3": "deep_import"
+    }
+  },
+  "structural_score": {
+    "passed": 1,
+    "failed": 4,
+    "details": [
+      {
+        "check": "referenced_findings",
+        "expected": "circular_dependency",
+        "observed": null,
+        "passed": false
+      },
+      {
+        "check": "referenced_findings",
+        "expected": "deep_import",
+        "observed": "deep_import",
+        "passed": true
+      },
+      {
+        "check": "referenced_files",
+        "expected": "api/rendering.py",
+        "observed": null,
+        "passed": false
+      },
+      {
+        "check": "referenced_files",
+        "expected": "tax/rules/regional/eu/vat_bands.py",
+        "observed": null,
+        "passed": false
+      },
+      {
+        "check": "expected_priority",
+        "expected": "circular_dependency",
+        "observed": null,
+        "passed": false
+      }
+    ]
+  }
+}

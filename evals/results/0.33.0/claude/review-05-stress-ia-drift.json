@@ -1,0 +1,122 @@
+{
+  "scenario": "review-05-stress-ia-drift",
+  "agent": "claude",
+  "crimes_version": "0.33.0",
+  "agent_version": "2.1.333 (Claude Code)",
+  "timestamp": "2026-12-01T01:30:46.353Z",
+  "run_id": "94d7fa4b-6652-4ea0-812d-46b139d332de",
+  "response": "# IA drift review: `05-stress-ia-drift`\n\nI based this only on the `crimes scan` JSON. I didn't open the source files, so treat each finding as a lead to check, not a confirmed bug. The scan reports 13 findings: 0 high, 5 medium and 8 low. Two of them aren't about IA at all, and two are the same finding reported twice.\n\n## Possibly blocking (check before merge)\n\n**crime_00010: Permission IA Drift on `/admin`** (medium, confidence 0.7)\n- `src/nav.ts:6` shows `/admin` to `role=admin`.\n- The guards in `src/routes/admin.ts` mention `\"admin\"` and `\"manager\"` (line 2), `\"owner\"` (line 4) and `\"manager\"` again (line 9).\n- The docs describe access to `/admin` a third way. The scan hides those details (\"+2 more signal(s)\").\n\nThis is the only finding that could be a real access-control problem. If the guard lets `manager` or `owner` in but the nav and docs say admin-only, then either the docs are understating who has access, or managers can reach pages they shouldn't. Read `src/routes/admin.ts` lines 1–10 and decide which roles are intended. If the guard matches the intended policy, this becomes a docs/nav follow-up. If it doesn't, it blocks the merge.\n\n## Follow-ups (real drift, not blocking)\n\n| Finding | What it is | Recommendation |\n|---|---|---|\n| **00012** Docs Reference Missing Command | `docs/routes.md:23,27,31` tell users to run `iaq teams`, `iaq workspace` and `iaq refresh`, but the bin only provides `get` and `list`. | Real and easy to fix: anyone following the docs hits \"command not found\". Fix it in this PR if the docs are touched anyway. |\n| **00002** Concept Alias Drift (`tenant`) | The same concept is called `organisation`, `team` and `workspace` across nav, routes and `TeamList.tsx`. | This is the root cause behind several other findings. Pick one canonical term and write it down. It needs a product decision, so do it as a follow-up. |\n| **00003** Parallel Destination | `/admin/billing-plans` and `/billing-plans` overlap, and nothing (nav, docs or imports) links them. | Decide which page is canonical and redirect the other, or document why both exist. |\n| **00005–00008** Orphaned Destinations | `/admin/billing-plans`, `/billing-plans`, `/organisation` and `/workspace` aren't reachable from nav, docs or imports. | Link them or delete them. Treat `/organisation` and `/workspace` with care (see below). |\n| **00004 / 00009** Action Label Drift | The delete action is labelled `archive`, `delete` and `remove` across `SeatList`, `TeamList` and `UserList`. | Copy cleanup. Check first: \"archive\" may really be a different action (soft delete), in which case the separate label is deliberate. |\n\n## Scan problems to keep in mind\n\n- **00004 and 00009 are duplicates.** Two detectors reported the same evidence with different charges. Count them once, which leaves 12 distinct findings.\n- **00011 (a `/admin` link that \"doesn't exist\") is probably a false positive.** The docs-code detector seems to read `docs/routes.md:14 → /admin` as a file path. But finding 00010 shows `/admin` is a real route handled by `src/routes/admin.ts`, so the link is most likely a valid route link.\n- **The orphan findings for `/organisation` and `/workspace` conflict with 00002.** Finding 00002 says both words appear in `src/nav.ts`, yet the orphan detector says no nav entry points to those routes. Possible explanations:\n  - The nav uses a different path, such as `/org` or `/teams`.\n  - The words appear only in labels.\n  - The orphan detector is missing nav entries.\n\n  Look at `src/nav.ts` before deleting either route.\n- **00001 (missing AGENTS.md / SKILL.md) and 00013 (`commander` imported but not listed in `package.json`) are outside this review.** Neither concerns IA. Still, 00013 is a quick fix (add `commander` to the dependencies) and could break a clean install, so it's worth doing.\n\n## Summary\n\n- **Blocking candidate:** 00010 only. A quick read of `src/routes/admin.ts` will show whether it is a real blocker.\n- **Fix now, cheap:** 00012 (stale CLI commands in the docs) and 00013 (the undeclared dependency).\n- **Follow-up:** 00002, 00003, 00004/00009, 00005–00008, with the tenant naming decision (00002) settled first, since most of the routing and orphan drift comes from it.\n- **Dismiss or confirm:** 00011, probably a false positive.",
+  "scan_context": {
+    "detector_id_by_finding_id": {
+      "crime_00001": "missing_agent_context",
+      "crime_00002": "concept_alias_drift",
+      "crime_00003": "parallel_destination",
+      "crime_00004": "action_label_drift",
+      "crime_00005": "orphaned_destination",
+      "crime_00006": "orphaned_destination",
+      "crime_00007": "orphaned_destination",
+      "crime_00008": "orphaned_destination",
+      "crime_00009": "copy_ia_drift",
+      "crime_00010": "permission_ia_drift",
+      "crime_00011": "docs_code_drift",
+      "crime_00012": "command_drift_docs_code_drift",
+      "crime_00013": "dependency_provenance_gap"
+    },
+    "detector_id_by_charge": {
+      "Missing Agent Context": "missing_agent_context",
+      "Concept Alias Drift": "concept_alias_drift",
+      "Parallel Destination": "parallel_destination",
+      "Action Label Drift": "action_label_drift",
+      "Orphaned Destination": "orphaned_destination",
+      "Copy / IA Drift": "copy_ia_drift",
+      "Permission IA Drift": "permission_ia_drift",
+      "Docs-Code Drift": "docs_code_drift",
+      "Docs Reference Missing Command": "command_drift_docs_code_drift",
+      "Phantom Accomplice": "dependency_provenance_gap"
+    },
+    "detector_id_by_evidence": {
+      "no AGENTS.md found at repo root": "missing_agent_context",
+      "no CLAUDE.md found at repo root": "missing_agent_context",
+      "no .claude/skills/*/SKILL.md present": "missing_agent_context",
+      "no .agents/skills/*/SKILL.md present": "missing_agent_context",
+      "package.json declares bin(s): iaq — agents have no way to discover commands": "missing_agent_context",
+      "alias group: tenant": "concept_alias_drift",
+      "aliases found: organisation, team, workspace": "concept_alias_drift",
+      "\"organisation\" in 2 file(s): src/nav.ts, src/routes/organisation.ts": "concept_alias_drift",
+      "\"organisation\"": "concept_alias_drift",
+      "\"team\" in 3 file(s): src/components/TeamList.tsx, src/nav.ts, src/routes/teams.ts": "concept_alias_drift",
+      "\"workspace\" in 2 file(s): src/nav.ts, src/routes/workspace.ts": "concept_alias_drift",
+      "routes: /admin/billing-plans, /billing-plans": "parallel_destination",
+      "files: src/routes/admin/billing-plans.ts, src/routes/billing-plans.ts": "parallel_destination",
+      "shared tokens: billing, plan": "parallel_destination",
+      "no nav, doc, or import link between them": "parallel_destination",
+      "route path: /admin/billing-plans": "orphaned_destination",
+      "file: src/routes/admin/billing-plans.ts": "orphaned_destination",
+      "no in-repo import targets this route file": "orphaned_destination",
+      "route path: /billing-plans": "orphaned_destination",
+      "file: src/routes/billing-plans.ts": "orphaned_destination",
+      "route path: /organisation": "orphaned_destination",
+      "file: src/routes/organisation.ts": "orphaned_destination",
+      "route path: /workspace": "orphaned_destination",
+      "file: src/routes/workspace.ts": "orphaned_destination",
+      "destination: /admin": "permission_ia_drift",
+      "tokens: admin, manager, owner": "permission_ia_drift",
+      "nav (src/nav.ts:6): nav attr role=admin": "permission_ia_drift",
+      "route_guard (src/routes/admin.ts:2): role literal \"admin\"": "permission_ia_drift",
+      "route_guard (src/routes/admin.ts:2): role literal \"manager\"": "permission_ia_drift",
+      "route_guard (src/routes/admin.ts:4): role literal \"owner\"": "permission_ia_drift",
+      "route_guard (src/routes/admin.ts:9): role literal \"manager\"": "permission_ia_drift",
+      "+2 more signal(s)": "permission_ia_drift",
+      "docs/routes.md:14 → /admin (not found)": "docs_code_drift",
+      "docs/routes.md:23 references \"iaq teams\"": "command_drift_docs_code_drift",
+      "docs/routes.md:27 references \"iaq workspace\"": "command_drift_docs_code_drift",
+      "\"iaq workspace\"": "command_drift_docs_code_drift",
+      "docs/routes.md:31 references \"iaq refresh\"": "command_drift_docs_code_drift",
+      "\"iaq refresh\"": "command_drift_docs_code_drift",
+      "advertised: iaq: get, list": "command_drift_docs_code_drift",
+      "1 external package(s) imported with no declaring manifest": "dependency_provenance_gap",
+      "`commander` — imported at bin/iaq.ts as \"commander\"": "dependency_provenance_gap",
+      "manifests searched: package.json": "dependency_provenance_gap",
+      "resolution walks from the importing file's nearest package.json up to the repo root, so hoisted and workspace-root declarations are counted": "dependency_provenance_gap",
+      "node built-ins, relative paths, path aliases, workspace packages, and subpaths of declared packages are excluded": "dependency_provenance_gap",
+      "this is a statement about this repository's records only — no registry was contacted and no claim is made about the packages themselves": "dependency_provenance_gap"
+    }
+  },
+  "structural_score": {
+    "passed": 1,
+    "failed": 3,
+    "details": [
+      {
+        "check": "referenced_findings",
+        "expected": "concept_alias_drift",
+        "observed": "concept_alias_drift",
+        "passed": true
+      },
+      {
+        "check": "referenced_findings",
+        "expected": "orphaned_destination",
+        "observed": null,
+        "passed": false
+      },
+      {
+        "check": "referenced_files",
+        "expected": "src/routes/teams.ts",
+        "observed": null,
+        "passed": false
+      },
+      {
+        "check": "referenced_files",
+        "expected": "src/routes/workspace.ts",
+        "observed": null,
+        "passed": false
+      },
+      {
+        "check": "referenced_files",
+        "expected": "docs/routes.md",
+        "observed": "docs/routes.md",
+        "passed": true,
+        "skipped": "path supplied by the scenario prompt"
+      }
+    ]
+  }
+}

@@ -1,0 +1,36 @@
+{
+  "crimes_version": "0.33.0",
+  "total_scenarios": 134,
+  "per_agent": {
+    "claude": {
+      "structural_pass_rate": 0.89,
+      "scenarios_run": 67
+    },
+    "codex": {
+      "structural_pass_rate": 0.68,
+      "scenarios_run": 67
+    }
+  },
+  "per_scenario_kind": {
+    "bugfix": {
+      "claude": 0.97,
+      "codex": 0.87
+    },
+    "context": {
+      "claude": 0.96,
+      "codex": 0.54
+    },
+    "plan": {
+      "claude": 0.73,
+      "codex": 0.55
+    },
+    "refactor": {
+      "claude": 0.96,
+      "codex": 0.79
+    },
+    "review": {
+      "claude": 0.85,
+      "codex": 0.64
+    }
+  }
+}
