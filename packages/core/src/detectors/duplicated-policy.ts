@@ -75,13 +75,14 @@ import type {
  * is a divergence report, and it fires where this detector's near-clone
  * pass would fire on the same evidence.
  *
- * So the near-clone pass here **skips** pairs that are bare single
- * comparisons on one of those policy names once three or more files are
- * involved. Everything else is this detector's: exact clones (which the
- * older detector cannot report, because it requires two distinct
- * expression shapes), compound predicates, guards, switch tables, and
- * comparisons on any field the older detector's fixed name list does not
- * cover. Neither detector reports the other's territory, so one crime
+ So the near-clone pass here **skips** families whose every variant is
+ * a bare single comparison, on any field: one field compared with
+ * different literals is an enum being discriminated, and the divergence
+ * worth reporting among bare comparisons (one literal, compared in
+ * different ways) is the older detector's. Everything else is this
+ * detector's: exact clones (which the older detector cannot report,
+ * because it requires two distinct expression shapes), compound
+ * predicates, guards and switch tables. Neither detector reports the other's territory, so one crime
  * never produces two findings.
  */
 
@@ -170,9 +171,9 @@ export const duplicatedPolicyDetector: LanguageJsDetector = {
         if (!family.variants.every((v) => meetsTokenFloor(v, minTokens))) continue;
         const occurrences = family.variants.flatMap((v) => v.occurrences);
         if (isIgnored(occurrences, ignorePaths)) continue;
-        // Territory owned by `duplicated_role_status_plan_check` — see the
+        // A switch over an enum, not a rule: see `isEnumSwitch` and the
         // boundary note in this module's header.
-        if (ownedByRoleStatusPlanCheck(family)) continue;
+        if (isEnumSwitch(family)) continue;
         const finding = buildNearCloneFinding(family);
         if (finding) findings.push(finding);
       }
@@ -446,37 +447,26 @@ function meetsTokenFloor(group: PolicyCloneGroup, minTokens: number): boolean {
 }
 
 /**
- * Property-path tails `duplicated_role_status_plan_check` scans for.
- * Kept in sync with that detector's `POLICY_NAMES`; a name in one list
- * and not the other would open a double-report gap.
- */
-const ROLE_STATUS_PLAN_NAMES: ReadonlySet<string> = new Set([
-  "role",
-  "status",
-  "plan",
-  "tier",
-  "permission",
-  "permissions",
-  "subscription",
-  "state",
-]);
-
-/**
- * Would `duplicated_role_status_plan_check` already report this pair?
+ * Is every variant one field compared with one literal?
  *
- * Its conditions are: the same policy-name literal, compared with two or
- * more distinct expression shapes, across three or more files. A
- * near-clone pair matching all three is that detector's finding, and this
- * one steps aside.
+ * `result.kind === "ok"` here and `node.kind === "leaf"` there share the
+ * shape `(? === .kind)` and differ only in value, which is what a
+ * near-clone family is. It is also what discriminating any enum looks
+ * like: each site asks which case it holds, and a different case is a
+ * different question, not a stale answer. Field notes, the 2026-09-22
+ * and 2026-12-01 rollups: unrelated unions switching on `.kind`, and one
+ * status field on two unrelated records. Across thirteen local
+ * repositories all 27 such families read as switches (statuses, error
+ * codes, HTTP statuses, reasons); none was one rule with a drifted value.
+ *
+ * A compound rule that differs in one literal (`u.role === "admin" &&
+ * u.status === "active"` against `"owner"`) still reports: the shared
+ * remainder is what makes it one rule. The bare divergence that does
+ * matter, one literal compared in different ways, belongs to
+ * `duplicated_role_status_plan_check`.
  */
-function ownedByRoleStatusPlanCheck(family: PolicyNearCloneFamily): boolean {
-  const occurrences = family.variants.flatMap((v) => v.occurrences);
-  const files = new Set(occurrences.map((o) => o.file));
-  if (files.size < 3) return false;
-
-  // Both sides must be a bare single comparison — one operator, one path,
-  // one literal. Anything richer is outside the older detector's regex.
-  const isBareComparison = (group: PolicyCloneGroup): boolean =>
+function isEnumSwitch(family: PolicyNearCloneFamily): boolean {
+  return family.variants.every((group) =>
     group.occurrences.every(
       (o) =>
         o.operators.length === 1 &&
@@ -484,12 +474,6 @@ function ownedByRoleStatusPlanCheck(family: PolicyNearCloneFamily): boolean {
         o.paths.length === 1 &&
         o.literals.length === 1 &&
         o.calls.length === 0,
-    );
-  if (!family.variants.every(isBareComparison)) return false;
-
-  return occurrences.every((o) =>
-    o.paths.every((path: string) =>
-      ROLE_STATUS_PLAN_NAMES.has(path.slice(path.lastIndexOf(".") + 1).toLowerCase()),
     ),
   );
 }
