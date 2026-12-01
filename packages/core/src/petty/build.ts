@@ -65,6 +65,7 @@ export async function buildPettyIndex(
 
     for (const literal of extractStringLiterals(source)) {
       if (!isInterestingDomainLiteral(literal.value, literal.lineText)) continue;
+      if (isQueryColumn(literal.value, literal.lineText)) continue;
       const hit: PettyLiteralHit = {
         value: literal.value,
         file,
@@ -135,9 +136,60 @@ function isExportedConstantLine(lineText: string): boolean {
   return (
     /^\s*export\s+const\s+[A-Z0-9_]+\s*=/.test(lineText) ||
     /^\s*export\s+const\s+[a-zA-Z_$][\w$]*\s*=/.test(lineText) ||
-    /^\s*export\s+enum\s+/.test(lineText)
+    /^\s*export\s+enum\s+/.test(lineText) ||
+    isExportedLiteralUnion(lineText)
   );
 }
+
+/**
+ * `export type Visibility = "shown" | "archived";` defines its members as
+ * surely as an exported constant does: the compiler checks every
+ * comparison against the type, so the copies cannot drift unseen. Field
+ * notes, the 2026-09-22 rollup: two such unions in unrelated modules,
+ * sharing one member, reported as one scattered literal.
+ * Multi-line unions (`| "x"` per line) are already left out above.
+ */
+function isExportedLiteralUnion(lineText: string): boolean {
+  return /^\s*export\s+type\s+[A-Za-z_$][\w$]*\s*=\s*\|?\s*(["'`][^"'`]*["'`]\s*\|\s*)*["'`][^"'`]*["'`]\s*;?\s*$/.test(
+    lineText,
+  );
+}
+
+/**
+ * A column name passed to a query builder: `.eq("status", "ready")`,
+ * `.select("status")`, `.where("status", …)`, `.orderBy("status")`. It
+ * names a field in the schema, which is where it is defined, rather than
+ * a domain value. Field notes, the 2026-09-22 rollup: `"status"` in
+ * twelve files, nearly all query filters on one column.
+ */
+function isQueryColumn(value: string, lineText: string): boolean {
+  const escaped = value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(
+    `\\.(?:${QUERY_COLUMN_METHODS})\\(\\s*["'\`]${escaped}["'\`]\\s*[,)]`,
+  ).test(lineText);
+}
+
+const QUERY_COLUMN_METHODS = [
+  "eq",
+  "neq",
+  "gt",
+  "gte",
+  "lt",
+  "lte",
+  "like",
+  "ilike",
+  "is",
+  "in",
+  "contains",
+  "containedBy",
+  "order",
+  "select",
+  "where",
+  "whereIn",
+  "whereNot",
+  "orderBy",
+  "groupBy",
+].join("|");
 
 function sortLiteralHits(
   hits: Record<string, PettyLiteralHit[]>,

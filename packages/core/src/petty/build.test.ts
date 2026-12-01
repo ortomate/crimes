@@ -38,4 +38,40 @@ describe("buildPettyIndex", () => {
     const index = await buildPettyIndex({ root, files: [src, test] });
     expect(index.domainLiterals).toEqual({});
   });
+
+  it("skips a column name passed to a query builder, not the value beside it", async () => {
+    const root = await mkdtemp(join(tmpdir(), "crimes-petty-"));
+    await mkdir(join(root, "src"));
+    const src = join(root, "src/load.ts");
+    await writeFile(
+      src,
+      [
+        `const rows = await db.from("tracks").select("status").eq("status", "active");`,
+        `const more = await knex("orders").where("status", "archived").orderBy("status");`,
+        `if (order.status === "archived") hide(order);`,
+      ].join("\n"),
+    );
+
+    const index = await buildPettyIndex({ root, files: [src] });
+    expect(index.domainLiterals.status).toBeUndefined();
+    expect(index.domainLiterals.active).toHaveLength(1);
+    expect(index.domainLiterals.archived).toHaveLength(2);
+  });
+
+  it("treats a member of a one-line exported literal union as defined", async () => {
+    const root = await mkdtemp(join(tmpdir(), "crimes-petty-"));
+    await mkdir(join(root, "src"));
+    const src = join(root, "src/visibility.ts");
+    await writeFile(
+      src,
+      `export type Visibility = "shown" | "archived" | "hidden";\ntype Local = "archived" | "draft";\n`,
+    );
+
+    const index = await buildPettyIndex({ root, files: [src] });
+    const hits = index.domainLiterals.archived ?? [];
+    expect(hits.map((hit) => [hit.line, hit.exportedConstant])).toEqual([
+      [1, true],
+      [2, false],
+    ]);
+  });
 });
