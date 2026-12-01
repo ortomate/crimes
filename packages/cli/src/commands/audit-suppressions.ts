@@ -1,5 +1,10 @@
 import { resolve } from "node:path";
-import { auditSuppressions, loadConfig, MalformedSuppressionsError } from "@crimes/core";
+import {
+  auditSuppressions,
+  loadConfig,
+  MalformedSuppressionsError,
+  scan,
+} from "@crimes/core";
 import {
   formatAuditSuppressionsJsonReport,
   formatAuditSuppressionsReport,
@@ -10,6 +15,7 @@ import { fatalUserError, isUserSetupError } from "../runtime-errors.js";
 interface AuditSuppressionsCommandOptions {
   format: "human" | "json";
   noColor: boolean;
+  scan?: boolean;
 }
 
 export function registerAuditSuppressionsCommand(program: Command): void {
@@ -24,6 +30,10 @@ export function registerAuditSuppressionsCommand(program: Command): void {
       "directory whose suppressions file to audit (defaults to current directory)",
     )
     .option("--format <format>", "output format: human | json", "human")
+    .option(
+      "--scan",
+      "also scan the repo and flag entries that match no finding (slower)",
+    )
     .option("--no-color", "disable ANSI colour output")
     .action(
       async (path: string | undefined, options: AuditSuppressionsCommandOptions) => {
@@ -49,9 +59,15 @@ export function registerAuditSuppressionsCommand(program: Command): void {
           throw error;
         }
 
+        // The scan's findings are pre-filter: core `scan` applies neither
+        // suppressions nor triage, which is what the classifier needs.
+        const findings = options.scan
+          ? (await scan({ root, config })).findings
+          : undefined;
+
         let report: ReturnType<typeof auditSuppressions>;
         try {
-          report = auditSuppressions({ root, config });
+          report = auditSuppressions({ root, config, ...(findings ? { findings } : {}) });
         } catch (error) {
           if (error instanceof MalformedSuppressionsError) {
             process.stderr.write(`crimes: ${error.message}\n`);

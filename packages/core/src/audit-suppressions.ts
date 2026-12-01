@@ -3,6 +3,8 @@ import { systemClock } from "./clock.js";
 import type { CrimesConfig } from "./config.js";
 import { loadConfig, resolveSuppressionsPath } from "./config.js";
 import { SCHEMA_VERSION } from "./finding.js";
+import type { Finding } from "./finding.js";
+import { classifyUnmatchedPins, type UnmatchedPin } from "./pins-unmatched.js";
 import { loadSuppressions, type SuppressionEntry } from "./suppressions.js";
 
 /**
@@ -42,13 +44,22 @@ const LAZY_FIRST_WORDS = new Set([
 
 const LAZY_PHRASES: RegExp[] = [/^too\s+noisy\b/, /^we\s+know\b/];
 
-export type AuditConcern = "stale" | "short_reason" | "vague_reason";
+export type AuditConcern =
+  | "stale"
+  | "short_reason"
+  | "vague_reason"
+  /** Matches no finding in the scan supplied; nothing of its kind is reported there. */
+  | "no_longer_reported"
+  /** Matches no finding, but the same claim is reported under a new fingerprint. */
+  | "superseded";
 
 export interface AuditSuppressionEntry extends SuppressionEntry {
   /** Whole-number days between `created_at` and `generated_at`. */
   age_days: number;
   /** Empty for clean entries; lists the issues that triggered for this row. */
   concerns: AuditConcern[];
+  /** For `superseded`: the live fingerprint making the same claim. */
+  superseded_by?: string;
 }
 
 export interface AuditSuppressionsReport {
@@ -66,6 +77,13 @@ export interface AuditSuppressionsReport {
   flagged_count: number;
   /** Every entry, sorted oldest first. */
   entries: AuditSuppressionEntry[];
+  /**
+   * True when entries were checked against a scan (`--scan`), so
+   * `no_longer_reported` and `superseded` can appear. Absent otherwise:
+   * without a scan, an entry's age says nothing about whether it still
+   * matches anything.
+   */
+  checked_against_scan?: true;
 }
 
 export interface AuditSuppressionsOptions {
@@ -77,6 +95,11 @@ export interface AuditSuppressionsOptions {
   path?: string;
   /** Injected for tests so `generated_at` is deterministic. */
   now?: () => Date;
+  /**
+   * Every finding a scan of `root` produced, before suppressions and
+   * triage were applied. Supplying it adds the match concerns.
+   */
+  findings?: readonly Finding[];
 }
 
 /**
@@ -107,8 +130,11 @@ export function auditSuppressions(
 
   const loaded = loadSuppressions(path);
 
+  const unmatched = options.findings
+    ? unmatchedByFingerprint(options.findings, loaded.entries)
+    : undefined;
   const entries: AuditSuppressionEntry[] = loaded.entries.map((entry) =>
-    classifyEntry(entry, generatedMs),
+    classifyEntry(entry, generatedMs, unmatched?.get(entry.fingerprint)),
   );
   entries.sort((a, b) => b.age_days - a.age_days);
 
@@ -123,12 +149,24 @@ export function auditSuppressions(
     total: entries.length,
     flagged_count,
     entries,
+    ...(options.findings ? { checked_against_scan: true as const } : {}),
   };
+}
+
+function unmatchedByFingerprint(
+  findings: readonly Finding[],
+  entries: readonly SuppressionEntry[],
+): Map<string, UnmatchedPin> {
+  const { superseded, noLongerReported } = classifyUnmatchedPins(findings, entries);
+  return new Map(
+    [...superseded, ...noLongerReported].map((pin) => [pin.fingerprint, pin]),
+  );
 }
 
 function classifyEntry(
   entry: SuppressionEntry,
   generatedMs: number,
+  unmatched: UnmatchedPin | undefined,
 ): AuditSuppressionEntry {
   const createdMs = Date.parse(entry.created_at);
   const ageMs = Number.isFinite(createdMs) ? Math.max(0, generatedMs - createdMs) : 0;
@@ -142,7 +180,15 @@ function classifyEntry(
     concerns.push("vague_reason");
   }
 
-  return { ...entry, age_days: ageDays, concerns };
+  if (unmatched?.kind === "no_longer_reported") concerns.push("no_longer_reported");
+  if (unmatched?.kind === "superseded") concerns.push("superseded");
+
+  return {
+    ...entry,
+    age_days: ageDays,
+    concerns,
+    ...(unmatched?.supersededBy ? { superseded_by: unmatched.supersededBy } : {}),
+  };
 }
 
 function looksVague(reason: string): boolean {

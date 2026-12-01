@@ -181,6 +181,17 @@ Lists every entry sorted oldest first, with `age_days` and a per-entry
   `todo`, `wip`, `fixme`, `noisy`, `legacy`, `later`, `skip`,
   `ignore`, `too noisy`, `we know …`).
 
+With `--scan` it also scans the repository and checks each entry against
+what is reported now (`checked_against_scan: true`):
+
+- **`no_longer_reported`**: the entry matches no finding, and nothing of
+  its kind is reported on that file. Usually a detector stopped reporting
+  the pattern or the code changed; drop it with `crimes unignore`.
+- **`superseded`**: the same claim is reported under a new fingerprint
+  (`superseded_by`), so the entry no longer silences it. Re-record it.
+
+A plain `crimes scan` prints the same check as a "stale pins" notice.
+
 The human report groups entries into "Flagged" and "Active". The JSON
 output carries the same data under `report_type:
 "audit_suppressions"`: agents can re-sort or filter without

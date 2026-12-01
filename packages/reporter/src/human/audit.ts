@@ -100,5 +100,9 @@ function describeConcern(c: AuditConcern): string {
       return "reason shorter than 16 characters";
     case "vague_reason":
       return "reason looks like a deferral keyword";
+    case "no_longer_reported":
+      return "matches no finding now (drop it with `crimes unignore`)";
+    case "superseded":
+      return "the finding moved to a new fingerprint and is no longer silenced";
   }
 }
