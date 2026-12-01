@@ -1305,3 +1305,35 @@ file", and one agent went looking for `@import`s that did not exist. Edges
 are now labelled by kind ("uses @brand, defined here", "calls this tag as
 <x:card>", "includes this file").
 
+
+## 0.32.1: a clock reading handed on is not a clock dependency
+
+`direct_date`'s fix is "inject a clock; pass through the domain boundary",
+and eight `fp` verdicts in the 2026-09-22 rollup (two repositories, all
+`low`) were code doing exactly that. The parser now records when a
+reading is handed on (`DateUse.injection`):
+
+- **`parameter_default`**: `now: Date = new Date()`, `now = () => new
+  Date()`, `{ now = Date.now() }`. The injection point itself; callers and
+  tests pass their own. Skipped in every file, as the Swift pack already
+  skips `now: Date = Date()`.
+- **`call_argument`**: the only clock read in its function, never
+  compared, passed to a plain function call directly, as an object-literal
+  property, or through one `const`. Skipped only in a request boundary:
+  App Router `route`/`page`/`layout` files, `pages/api/`, and `"use
+  server"` modules. In domain code `applyRenewal(sub, new Date())` is
+  still reported: the caller is still bound to wall time.
+
+A method call (`db.insert({ created_at: new Date() })`) records rather
+than injects and still counts, as do two readings in one handler and a
+route that compares its reading itself.
+
+Measured on nine local repositories (eight dogfood plus this one):
+`direct_date` 323 → 289 findings, none added; on the eight dogfood
+repositories no other detector's findings changed. Every one of the
+removed readings was inspected at its line and is a
+parameter default (most of them) or a one-time route, page or action
+capture passed into a function that takes `now`; the eight disputed files
+are all among them. All 22 eval fixtures scan byte-identically (no
+fixture holds a parameter default or a boundary file reading the clock),
+so the baseline is carried forward.

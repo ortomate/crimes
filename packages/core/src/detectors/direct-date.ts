@@ -38,7 +38,21 @@ export const directDateDetector: LanguageJsDetector = {
     // dependency was the finding that cost the reporter's trust in the
     // rest. The string-literal form keeps its own charge,
     // `timezone_unsafe_parse`, which is where parse safety belongs.
-    const hits = ctx.parsed.dateNowOrNewDateUses.filter(isClockRead);
+    //
+    // A reading that is handed on is the fix this detector asks for, not
+    // the problem: a parameter default is the injection point, and a
+    // route or server action that reads the clock once and passes it to
+    // the code that decides is the boundary. Eight `fp` verdicts in the
+    // 2026-09-22 rollup were exactly these. Outside a request boundary a
+    // single `issue(id, new Date())` still counts: a domain function that
+    // reads the clock and passes it on is still bound to wall time.
+    const boundary = isRequestBoundary(ctx.file, ctx.source);
+    const hits = ctx.parsed.dateNowOrNewDateUses.filter(
+      (use) =>
+        isClockRead(use) &&
+        use.injection !== "parameter_default" &&
+        !(boundary && use.injection === "call_argument"),
+    );
     if (hits.length === 0) return [];
 
     // Split the uses by what the clock reading is *for*. A reading that
@@ -184,6 +198,17 @@ function isClockRead(use: DateUse): boolean {
 
 function isClockBoundary(file: string): boolean {
   return /(^|\/)(clock|time)\.[cm]?[jt]sx?$/.test(file);
+}
+
+/**
+ * Is this file where a request enters? Next.js App Router handlers and
+ * pages, Pages Router API routes, and `"use server"` modules: the
+ * places a request's one instant is naturally captured.
+ */
+function isRequestBoundary(file: string, source: string): boolean {
+  if (/(^|\/)(route|page|layout)\.[cm]?[jt]sx?$/.test(file)) return true;
+  if (/(^|\/)pages\/api\//.test(file)) return true;
+  return /^(?:\s|\/\/[^\n]*\n|\/\*[\s\S]*?\*\/)*["']use server["']/.test(source);
 }
 
 function severityScoreFor(s: Severity): number {
