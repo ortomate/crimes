@@ -41,6 +41,11 @@ Reviewed: 2026-10-20. This file records desired outcomes; the
   patterns behind them fixed, and `outside_change` so `diff`/`verdict` stop
   charging a branch for files it never touched. See the
   [rollup triage](./docs/dogfooding/2026-11-12-rollup-triage.md).
+- **0.33: the rest of that round.** Request-boundary clock reads, enum
+  switches read as disagreeing policy, and literals already defined by a
+  type or a schema column. The second import showed re-pins coming back as
+  new verdicts; the importer now marks them, and keeps its raw output out
+  of this repository.
 - **Measure the new packs.** Fixtures `17`–`21` pin public Java, Kotlin,
   Swift, JSP and LESS repositories with seven labelled scenarios; the 0.31.0
   live round covered them (0.96 for both agents). Still to do: scenarios
@@ -60,8 +65,8 @@ Reviewed: 2026-10-20. This file records desired outcomes; the
   scope expansion and integration cost alongside acceptance results.
 - **Close the feedback loop.** Turn real false-positive reports from
   dogfooding into reproductions and calibration decisions; preserve the
-  original feedback reasons and expiry dates. 0.32 did this once, by hand;
-  request-boundary clock reads remain open.
+  original feedback reasons and expiry dates. 0.32 and 0.33 did this by hand;
+  the import is automatic, the triage is not.
 - **Measure outside use.** Seek an independently reported editing outcome,
   issue or feedback export. Establish retention/adoption goals once the
   intended audience is clearer; npm downloads are insufficient evidence.
