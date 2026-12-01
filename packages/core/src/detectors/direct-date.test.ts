@@ -302,3 +302,76 @@ describe("directDateDetector — clock read vs conversion", () => {
     expect(recorded[0]!.scores.agent_risk).toBe(0.31);
   });
 });
+
+/**
+ * A reading handed on is the fix, not the problem. Eight `fp` verdicts in
+ * the 2026-09-22 rollup were routes and server actions capturing one
+ * instant and injecting it, plus `now = () => new Date()` defaults.
+ */
+describe("directDateDetector — readings handed on", () => {
+  const run = async (source: string, file: string) =>
+    directDateDetector.run(makeSourceCtx(source, file));
+
+  it("skips a parameter default, in any file", async () => {
+    for (const source of [
+      "export function complete(req: Request, now: () => Date = () => new Date()) { return now(); }",
+      "export class Client { constructor(private readonly now: () => Date = () => new Date()) {} }",
+      "export function run({ now = new Date() }: { now?: Date }) { return now; }",
+    ]) {
+      expect(await run(source, "src/lib/service.ts")).toEqual([]);
+    }
+  });
+
+  it("skips a route that passes its one reading into a function", async () => {
+    const sources = [
+      "export async function GET() { return runJob({ store, now: new Date() }); }",
+      "export async function GET() { const s = createState(user.id, new Date()); return s; }",
+      [
+        "export async function GET() {",
+        "  const at = new Date();",
+        "  const tokens = await exchange(code, at);",
+        "  await db.upsert({ updated_at: at.toISOString() });",
+        "}",
+      ].join("\n"),
+    ];
+    for (const source of sources) {
+      expect(await run(source, "src/app/api/job/route.ts")).toEqual([]);
+    }
+  });
+
+  it("skips a server action and a page doing the same", async () => {
+    const action = `'use server'\n\nexport async function save() { const at = new Date(); await persist(at); }`;
+    expect(await run(action, "src/app/settings/actions.ts")).toEqual([]);
+    const page =
+      "export default async function Page() { const rows = await list(id, new Date()); return rows; }";
+    expect(await run(page, "src/app/(dashboard)/page.tsx")).toEqual([]);
+  });
+
+  it("still reports the same capture outside a request boundary", async () => {
+    const source =
+      "export function renew(sub: Sub) { return applyRenewal(sub, new Date()); }";
+    expect(await run(source, "src/lib/billing.ts")).toHaveLength(1);
+  });
+
+  it("still reports a route that compares the reading itself", async () => {
+    const source = [
+      "export async function GET() {",
+      "  const now = new Date();",
+      "  if (now > expiry) return expire(now);",
+      "}",
+    ].join("\n");
+    expect(await run(source, "src/app/api/job/route.ts")).toHaveLength(1);
+  });
+
+  it("still reports a route that reads the clock twice in one handler", async () => {
+    const source =
+      "export async function GET() { await start(new Date()); await finish(new Date()); }";
+    expect(await run(source, "src/app/api/job/route.ts")).toHaveLength(1);
+  });
+
+  it("still reports a route that records the reading through a method call", async () => {
+    const source =
+      "export async function POST() { await db.insert({ created_at: new Date() }); }";
+    expect(await run(source, "src/app/api/job/route.ts")).toHaveLength(1);
+  });
+});

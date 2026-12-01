@@ -107,6 +107,22 @@ export interface DateUse {
    * silently downgrade a real one.
    */
   usage?: "compared" | "value";
+  /**
+   * The reading is handed on as a clock, not used here.
+   *
+   * - `parameter_default` — the reading is a parameter's default value,
+   *   directly or as the body of a no-argument arrow: `now: () => Date =
+   *   () => new Date()`, `{ now = new Date() }`. This is the injection
+   *   point itself: callers and tests pass their own.
+   * - `call_argument` — the only clock read in its function, never
+   *   compared, and passed to a plain function call: `run({ now: new
+   *   Date() })`, `issue(id, new Date())`, or a `const` bound once and
+   *   passed on. Whether that is a boundary handing a fixed instant
+   *   inward depends on where the file sits, which the detector decides.
+   *
+   * Absent when neither holds.
+   */
+  injection?: "parameter_default" | "call_argument";
 }
 
 /**

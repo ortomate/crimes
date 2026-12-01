@@ -24,7 +24,9 @@ export function collectDateUse(
       const { line } = sourceFile.getLineAndCharacterOfPosition(
         node.getStart(sourceFile),
       );
-      out.push({ kind: "now", line: line + 1, usage: classifyUsage(node) });
+      const use: DateUse = { kind: "now", line: line + 1, usage: classifyUsage(node) };
+      setInjection(node, use);
+      out.push(use);
     }
   }
 
@@ -41,6 +43,7 @@ export function collectDateUse(
         usage: classifyUsage(node),
       };
       classifyNewDateArg(args, use);
+      if (use.argKind === "none") setInjection(node, use);
       out.push(use);
     }
   }
@@ -195,6 +198,142 @@ function bindingIsCompared(name: string, from: ts.Node): boolean {
   };
   ts.forEachChild(scope, visit);
   return found;
+}
+
+/**
+ * Is this clock reading handed on rather than used? See
+ * `DateUse.injection`.
+ *
+ * Field notes, the 2026-09-22 rollup: eight `fp` verdicts on routes and
+ * server actions that read the clock once and pass it into code that
+ * takes `now` as a parameter, plus defaults like `now = () => new
+ * Date()`. That is what this detector's `fix_shape` asks for, and it was
+ * charged as if it were the problem.
+ */
+function setInjection(node: ts.Expression, use: DateUse): void {
+  if (isParameterDefault(node)) {
+    use.injection = "parameter_default";
+    return;
+  }
+  if (use.usage !== "value") return;
+  const scope = enclosingFunctionOrSource(node);
+  if (!scope || countClockReads(scope) !== 1) return;
+  if (passedToFunctionCall(node) || boundAndPassed(node, scope)) {
+    use.injection = "call_argument";
+  }
+}
+
+function isParameterDefault(node: ts.Expression): boolean {
+  const target = unwrap(node);
+  const parent = target.parent;
+  if (!parent) return false;
+  if (
+    (ts.isParameter(parent) || ts.isBindingElement(parent)) &&
+    parent.initializer === target
+  )
+    return true;
+  // `() => new Date()` as the default: the arrow's body is the reading.
+  if (
+    ts.isArrowFunction(parent) &&
+    parent.body === target &&
+    parent.parameters.length === 0
+  ) {
+    return isParameterDefault(parent);
+  }
+  return false;
+}
+
+/** Walk up through parentheses and type assertions, which change nothing. */
+function unwrap(node: ts.Expression): ts.Expression {
+  let current = node;
+  while (
+    current.parent &&
+    (ts.isParenthesizedExpression(current.parent) ||
+      ts.isAsExpression(current.parent) ||
+      ts.isNonNullExpression(current.parent))
+  ) {
+    current = current.parent;
+  }
+  return current;
+}
+
+/**
+ * Is this value an argument of a call to a plain function, directly or
+ * as a property of an object-literal argument? A method call
+ * (`db.insert(…)`, `console.log(…)`) is where a reading gets recorded,
+ * not injected, and is left alone.
+ */
+function passedToFunctionCall(node: ts.Node): boolean {
+  let current: ts.Node = ts.isExpression(node) ? unwrap(node) : node;
+  let parent = current.parent;
+  if (
+    parent &&
+    (ts.isPropertyAssignment(parent) || ts.isShorthandPropertyAssignment(parent)) &&
+    ts.isObjectLiteralExpression(parent.parent)
+  ) {
+    if (ts.isPropertyAssignment(parent) && parent.initializer !== current) return false;
+    current = parent.parent;
+    parent = current.parent;
+  }
+  return (
+    parent !== undefined &&
+    ts.isCallExpression(parent) &&
+    ts.isIdentifier(parent.expression) &&
+    parent.arguments.some((arg) => arg === current)
+  );
+}
+
+/** `const now = new Date()`, then `now` passed to a plain function call. */
+function boundAndPassed(node: ts.Expression, scope: ts.Node): boolean {
+  const declaration = unwrap(node).parent;
+  if (
+    !declaration ||
+    !ts.isVariableDeclaration(declaration) ||
+    declaration.initializer !== unwrap(node) ||
+    !ts.isIdentifier(declaration.name) ||
+    !ts.isVariableDeclarationList(declaration.parent) ||
+    (declaration.parent.flags & ts.NodeFlags.Const) === 0
+  ) {
+    return false;
+  }
+  const name = declaration.name.text;
+  let passed = false;
+  const visit = (n: ts.Node): void => {
+    if (passed) return;
+    if (ts.isIdentifier(n) && n.text === name && n !== declaration.name) {
+      if (passedToFunctionCall(n)) passed = true;
+      return;
+    }
+    ts.forEachChild(n, visit);
+  };
+  ts.forEachChild(scope, visit);
+  return passed;
+}
+
+/** `Date.now()` and argument-less `new Date()` anywhere under `scope`. */
+function countClockReads(scope: ts.Node): number {
+  let count = 0;
+  const visit = (n: ts.Node): void => {
+    if (
+      ts.isCallExpression(n) &&
+      ts.isPropertyAccessExpression(n.expression) &&
+      ts.isIdentifier(n.expression.expression) &&
+      n.expression.expression.text === "Date" &&
+      n.expression.name.text === "now"
+    ) {
+      count++;
+    } else if (
+      ts.isNewExpression(n) &&
+      ts.isIdentifier(n.expression) &&
+      n.expression.text === "Date" &&
+      (n.arguments?.length ?? 0) === 0
+    ) {
+      count++;
+    }
+    ts.forEachChild(n, visit);
+  };
+  visit(scope);
+  return count;
 }
 
 function enclosingFunctionOrSource(node: ts.Node): ts.Node | undefined {

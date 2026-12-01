@@ -96,6 +96,45 @@ describe("parseFile", () => {
    * direction leaves a finding where it already was, and the other one
    * silently downgrades a real one.
    */
+  describe("DateUse.injection", () => {
+    const injection = (src: string) => parse(src).dateNowOrNewDateUses[0]!.injection;
+
+    it("marks parameter defaults, direct and as a no-argument arrow", () => {
+      expect(injection("function f(now = new Date()) {}\n")).toBe("parameter_default");
+      expect(injection("function f(now: () => Date = () => new Date()) {}\n")).toBe(
+        "parameter_default",
+      );
+      expect(injection("function f({ now = Date.now() }) {}\n")).toBe(
+        "parameter_default",
+      );
+    });
+
+    it("marks a single reading passed to a plain function call", () => {
+      expect(injection("function h() { run({ now: new Date() }); }\n")).toBe(
+        "call_argument",
+      );
+      expect(injection("function h() { issue(id, Date.now()); }\n")).toBe(
+        "call_argument",
+      );
+      expect(injection("function h() { const at = new Date(); run({ at }); }\n")).toBe(
+        "call_argument",
+      );
+    });
+
+    it("leaves method calls, compared readings and repeated reads unmarked", () => {
+      expect(
+        injection("function h() { db.insert({ at: new Date() }); }\n"),
+      ).toBeUndefined();
+      expect(injection("function h() { run(Date.now() > end); }\n")).toBeUndefined();
+      expect(
+        injection("function h() { run(new Date()); run(new Date()); }\n"),
+      ).toBeUndefined();
+      expect(
+        injection("function h() { let at = new Date(); run(at); }\n"),
+      ).toBeUndefined();
+    });
+  });
+
   describe("DateUse.usage", () => {
     it("marks a direct comparison as compared", () => {
       const result = parse("if (Date.now() > deadline) { stop(); }\n");
